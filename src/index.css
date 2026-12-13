@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@theme {
+  /* Brand & Semantic Colors from TripSim Design System */
+  --color-primary-90: #9CF2E8;
+  --color-primary-95: #B2FFF5;
+  --color-secondary-90: #FFDBCE;
+  --color-secondary-95: #FFEDE7;
+  --color-success: #0F766E;
+  --color-warning: #D04B00;
+
+  --color-light-primary: #005C55;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #0F766E;
+  --color-light-on-primary-container: #A3FAEF;
+
+  --color-light-secondary: #A73A00;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #FD651E;
+  --color-light-on-secondary-container: #571A00;
+
+  --color-light-tertiary: #7F4025;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #9C573A;
+  --color-light-on-tertiary-container: #FFE5DB;
+
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+
+  --color-light-background: #F7FAF8;
+  --color-light-on-background: #181C1C;
+  --color-light-surface: #F7FAF8;
+  --color-light-surface-dim: #D7DBD9;
+  --color-light-surface-bright: #FFFFFF;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F1F4F3;
+  --color-light-surface-container: #EBEFED;
+  --color-light-surface-container-high: #E5E9E7;
+  --color-light-surface-container-highest: #E0E3E1;
+  --color-light-on-surface: #181C1C;
+  --color-light-surface-variant: #D9E5E2;
+  --color-light-on-surface-variant: #3E4947;
+  --color-light-outline: #6E7977;
+  --color-light-outline-variant: #BDC9C6;
+  --color-light-inverse-surface: #2D3130;
+  --color-light-inverse-on-surface: #EEF1F0;
+  --color-light-inverse-primary: #80D5CB;
+
+  /* Typography */
+  --font-display: "Plus Jakarta Sans", sans-serif;
+  --font-headline: "Plus Jakarta Sans", sans-serif;
+  --font-title: "Plus Jakarta Sans", sans-serif;
+  --font-body: "Plus Jakarta Sans", sans-serif;
+  --font-label: "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  /* Radius */
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+
+  /* Spacing */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section: 48px;
+
+  /* Transitions */
+  --duration-state-change: 150ms;
+  --duration-surface-enter: 250ms;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+.material-symbols-filled {
+  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  header, nav, footer, .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #181c1c !important;
+  }
+  .print-container {
+    box-shadow: none !important;
+    border-color: #d7dbd9 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+}
+

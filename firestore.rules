@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCoordinatorSection(c) {
+      return c == null || (
+        c is map
+        && c.keys().hasAll(['tripBrief', 'missingInformation', 'inconsistencies'])
+        && c.keys().hasOnly([
+          'tripBrief', 'normalizedGroupSummary', 'missingInformation',
+          'inconsistencies', 'weatherAdvisory', 'taskDistribution',
+          'consistencyNotes', 'reliabilityNotice'
+        ])
+        && c.tripBrief is string && c.tripBrief.size() <= 500
+        && c.missingInformation is list && c.missingInformation.size() <= 10
+        && (c.missingInformation.size() == 0 || (c.missingInformation[0] is string && c.missingInformation[0].size() <= 240))
+        && c.inconsistencies is list && c.inconsistencies.size() <= 10
+        && (c.inconsistencies.size() == 0 || (c.inconsistencies[0] is string && c.inconsistencies[0].size() <= 240))
+      );
+    }
+
+    function isValidTransportSection(t) {
+      return t == null || (
+        t is map
+        && t.keys().hasAll(['intercity', 'local'])
+        && t.keys().hasOnly([
+          'intercity', 'local', 'bus', 'train', 'flight',
+          'road', 'localModes', 'comparison', 'partialFailures'
+        ])
+        && t.intercity is list && t.intercity.size() <= 12
+        && (t.intercity.size() == 0 || t.intercity[0] is map)
+        && t.local is list && t.local.size() <= 12
+        && (t.local.size() == 0 || t.local[0] is map)
+      );
+    }
+
+    function isValidStaySection(s) {
+      return s == null || (
+        s is map
+        && s.keys().hasAll(['budget', 'midRange', 'luxury'])
+        && s.keys().hasOnly([
+          'budget', 'midRange', 'luxury', 'hostels', 'homestays',
+          'priceComparisonSummary', 'locationConnectivitySummary', 'safetyAdvisory'
+        ])
+        && s.budget is list && s.budget.size() <= 8
+        && (s.budget.size() == 0 || s.budget[0] is map)
+        && s.midRange is list && s.midRange.size() <= 8
+        && (s.midRange.size() == 0 || s.midRange[0] is map)
+        && s.luxury is list && s.luxury.size() <= 8
+        && (s.luxury.size() == 0 || s.luxury[0] is map)
+      );
+    }
+
+    function isValidFoodSection(f) {
+      return f == null || (
+        f is map
+        && f.keys().hasAll(['famousDishes', 'restaurants'])
+        && f.keys().hasOnly([
+          'famousDishes', 'restaurants', 'streetFood', 'cafes',
+          'familyFriendly', 'vegetarianOptions', 'dailyFoodBudgetEstimateInr',
+          'regionalSpecialtiesSummary'
+        ])
+        && f.famousDishes is list && f.famousDishes.size() <= 15
+        && (f.famousDishes.size() == 0 || f.famousDishes[0] is map)
+        && f.restaurants is list && f.restaurants.size() <= 15
+        && (f.restaurants.size() == 0 || f.restaurants[0] is map)
+      );
+    }
+
+    function isValidPlacesSection(p) {
+      return p == null || (
+        p is map
+        && p.keys().hasAll(['majorAttractions', 'hiddenGems'])
+        && p.keys().hasOnly([
+          'majorAttractions', 'hiddenGems', 'openingHoursAdvisory', 'accessibilityOverview'
+        ])
+        && p.majorAttractions is list && p.majorAttractions.size() <= 15
+        && (p.majorAttractions.size() == 0 || p.majorAttractions[0] is map)
+        && p.hiddenGems is list && p.hiddenGems.size() <= 15
+        && (p.hiddenGems.size() == 0 || p.hiddenGems[0] is map)
+      );
+    }
+
+    function isValidItinerarySection(it) {
+      return it == null || (
+        it is map
+        && it.keys().hasAll(['days'])
+        && it.keys().hasOnly([
+          'days', 'routeOptimizationSummary', 'conflictDetectionSummary', 'weatherPlanningNote'
+        ])
+        && it.days is list && it.days.size() <= 30
+        && (it.days.size() == 0 || it.days[0] is map)
+      );
+    }
+
+    function isValidBudgetSection(b) {
+      return b == null || (
+        b is map
+        && b.keys().hasAll(['recommendedTier', 'tiers'])
+        && b.keys().hasOnly([
+          'recommendedTier', 'tiers', 'travelerGroupType', 'userTargetBudgetInr',
+          'minimumEstimateInr', 'expectedEstimateInr', 'higherCostEstimateInr',
+          'budgetRemainingLabel', 'assumptions', 'suggestedSavings'
+        ])
+        && b.recommendedTier is string && b.recommendedTier.size() <= 30
+        && b.tiers is list && b.tiers.size() <= 5
+        && (b.tiers.size() == 0 || b.tiers[0] is map)
+      );
+    }
+
+    function isValidSimulationData(sim) {
+      return sim is map
+        && sim.keys().hasAll(['transport', 'stay', 'food', 'places', 'itinerary', 'budget'])
+        && sim.keys().hasOnly(['coordinator', 'transport', 'stay', 'food', 'places', 'itinerary', 'budget'])
+        && (!('coordinator' in sim) || isValidCoordinatorSection(sim.coordinator))
+        && isValidTransportSection(sim.transport)
+        && isValidStaySection(sim.stay)
+        && isValidFoodSection(sim.food)
+        && isValidPlacesSection(sim.places)
+        && isValidItinerarySection(sim.itinerary)
+        && isValidBudgetSection(sim.budget);
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'origin', 'destination', 'month', 'days',
+          'travelers', 'budgetTier', 'diet', 'interests', 'estimatedTotalInr',
+          'estimatedTotalLabel', 'summaryText', 'imageKey', 'simulationData',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'origin', 'destination', 'month',
+          'startDate', 'endDate', 'days', 'travelers', 'travelerType',
+          'budgetTier', 'totalBudgetInr', 'diet', 'interests', 'estimatedTotalInr',
+          'estimatedTotalLabel', 'summaryText', 'imageKey', 'simulationData',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.origin is string && data.origin.size() >= 1 && data.origin.size() <= 100
+        && data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 100
+        && data.month is string && data.month.size() >= 1 && data.month.size() <= 30
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 20))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 20))
+        && data.days is int && data.days >= 1 && data.days <= 30
+        && data.travelers is int && data.travelers >= 1 && data.travelers <= 20
+        && (!('travelerType' in data) || (data.travelerType in ['Solo', 'Couple', 'Family', 'Group']))
+        && data.budgetTier in ['Budget', 'Mid-range', 'Luxury']
+        && (!('totalBudgetInr' in data) || (data.totalBudgetInr is number && data.totalBudgetInr >= 0 && data.totalBudgetInr <= 100000000))
+        && data.diet in ['Veg', 'Non-veg']
+        && data.interests is list && data.interests.size() <= 10
+        && (data.interests.size() == 0 || (data.interests[0] is string && data.interests[0].size() <= 40))
+        && data.estimatedTotalInr is number && data.estimatedTotalInr >= 0 && data.estimatedTotalInr <= 100000000
+        && data.estimatedTotalLabel is string && data.estimatedTotalLabel.size() >= 1 && data.estimatedTotalLabel.size() <= 100
+        && data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 300
+        && data.imageKey in ['kashmir', 'goa', 'darjeeling', 'jaipur', 'kerala', 'mountains', 'beaches', 'heritage', 'cityscape', 'default']
+        && isValidSimulationData(data.simulationData)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /trips/{tripId} {
+      allow get: if isSignedIn() && isValidId(tripId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerified()
+        && isValidId(tripId)
+        && isValidTrip(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(tripId)
+        && isValidTrip(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'origin', 'destination', 'month', 'startDate', 'endDate',
+          'days', 'travelers', 'travelerType', 'budgetTier', 'totalBudgetInr',
+          'diet', 'interests', 'estimatedTotalInr', 'estimatedTotalLabel',
+          'summaryText', 'imageKey', 'simulationData', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(tripId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

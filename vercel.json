@@ -1,0 +1,9 @@
+
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://tripsim.onrender.com/api/:path*"
+    }
+  ]
+}

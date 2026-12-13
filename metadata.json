@@ -1,0 +1,6 @@
+{
+  "name": "TripSim",
+  "description": "Your AI Travel Simulator — plan transport, stays, local food, sights, day-by-day itineraries, and full budgets in seconds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
