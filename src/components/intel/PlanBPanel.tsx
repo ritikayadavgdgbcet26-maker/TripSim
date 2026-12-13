@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { extractApiErrorMessage } from '../../lib/apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from '../../lib/apiConfig';
 import { buildLocalPlanBFallbacks } from '../../lib/tripIntelligence';
 import type {
   PlanBResponseData,
@@ -49,27 +49,35 @@ export function PlanBPanel({
     ].join('\n');
 
     try {
-      const res = await fetch('/api/intel/plan-b', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          origin: trip.origin,
-          destination: trip.destination,
-          month: trip.month,
-          days: trip.days,
-          travelers: trip.travelers,
-          budgetTier: trip.budgetTier,
-          diet: trip.diet,
-          interests: trip.interests,
-          totalBudgetInr: trip.totalBudgetInr,
-          scenarioFocus,
-          selectedTransport: selectedTransportMode || undefined,
-          selectedStay: selectedStayName || undefined,
-          simulationSummary: summaryParts,
-          forceRefresh,
-        }),
-      });
-      const payload = (await res.json()) as { data?: PlanBResponseData; error?: unknown };
+      const res = await fetchApi(
+        '/api/intel/plan-b',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            origin: trip.origin,
+            destination: trip.destination,
+            month: trip.month,
+            days: trip.days,
+            travelers: trip.travelers,
+            budgetTier: trip.budgetTier,
+            diet: trip.diet,
+            interests: trip.interests,
+            totalBudgetInr: trip.totalBudgetInr,
+            scenarioFocus,
+            selectedTransport: selectedTransportMode || undefined,
+            selectedStay: selectedStayName || undefined,
+            simulationSummary: summaryParts,
+            forceRefresh,
+          }),
+        },
+        'Plan B Agent'
+      );
+      const payload = await parseApiJson<{ data?: PlanBResponseData; error?: unknown }>(
+        res,
+        'Plan B Agent'
+      );
       if (!res.ok || !payload.data) {
         throw new Error(
           extractApiErrorMessage(payload.error, 'Plan B Agent could not generate alternatives.')

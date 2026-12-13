@@ -7,7 +7,8 @@ import express from "express";
 // server/groqClient.ts
 import OpenAI from "openai";
 var GROQ_BASE_URL = "https://api.groq.com/openai/v1";
-var DEFAULT_MODEL = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
+var RAW_GROQ_MODEL = process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
+var DEFAULT_MODEL = RAW_GROQ_MODEL === "gpt-oss-120b" ? "openai/gpt-oss-120b" : RAW_GROQ_MODEL;
 var CACHE_TTL_MS = 15 * 60 * 1e3;
 var MAX_CACHE_ENTRIES = 250;
 var MAX_CONCURRENT_CALLS = 3;
@@ -1710,7 +1711,7 @@ async function geocodePlaceReal(query) {
           Accept: "application/json"
         }
       },
-      3500
+      2500
     );
     if (resp.ok && Array.isArray(resp.data) && resp.data.length > 0) {
       const top = resp.data[0];
@@ -3913,71 +3914,81 @@ async function buildReferenceDiscovery(input) {
   });
   const q = (input.searchQuery || "").trim().toLowerCase();
   const traitsLower = input.selectedTraits.map((t) => t.toLowerCase());
-  const scored = await Promise.all(
-    filteredPool.map(async (item, idx) => {
-      const estMid = Math.round(
-        (item.baseTransitPerPersonInr + item.baseDailyPerPersonInr * input.days) * input.travelers
+  const prescored = filteredPool.map((item, idx) => {
+    const estMid = Math.round(
+      (item.baseTransitPerPersonInr + item.baseDailyPerPersonInr * input.days) * input.travelers
+    );
+    const low = Math.round(estMid * 0.85);
+    const high = Math.round(estMid * 1.18);
+    const within = estMid <= input.budgetInr;
+    const diff = estMid - input.budgetInr;
+    let matchPoints = 0;
+    const reasons = [];
+    for (const th of item.themes) {
+      if (traitsLower.some((t) => th.toLowerCase().includes(t) || t.includes(th.toLowerCase()))) {
+        matchPoints += 3;
+      }
+    }
+    if (q && `${item.name} ${item.regionOrCountry} ${item.shortDescription} ${item.themes.join(" ")}`.toLowerCase().includes(q)) {
+      matchPoints += 5;
+      reasons.push(`Matches search focus "${input.searchQuery}".`);
+    }
+    if (within) {
+      matchPoints += 4;
+      reasons.push(
+        `Estimated total (~\u20B9${estMid.toLocaleString("en-IN")}) fits within your \u20B9${input.budgetInr.toLocaleString("en-IN")} budget.`
       );
-      const low = Math.round(estMid * 0.85);
-      const high = Math.round(estMid * 1.18);
-      const within = estMid <= input.budgetInr;
-      const diff = estMid - input.budgetInr;
-      let matchPoints = 0;
-      const reasons = [];
-      for (const th of item.themes) {
-        if (traitsLower.some((t) => th.toLowerCase().includes(t) || t.includes(th.toLowerCase()))) {
-          matchPoints += 3;
-        }
-      }
-      if (q && `${item.name} ${item.regionOrCountry} ${item.shortDescription} ${item.themes.join(" ")}`.toLowerCase().includes(q)) {
-        matchPoints += 5;
-        reasons.push(`Matches search focus "${input.searchQuery}".`);
-      }
-      if (within) {
-        matchPoints += 4;
-        reasons.push(
-          `Estimated total (~\u20B9${estMid.toLocaleString("en-IN")}) fits within your \u20B9${input.budgetInr.toLocaleString("en-IN")} budget.`
-        );
-      } else {
-        reasons.push(
-          `Estimated ~\u20B9${diff.toLocaleString("en-IN")} above stated budget \u2014 adjust duration or stay tier to bring closer to target.`
-        );
-      }
-      if (item.themes.length > 0) {
-        reasons.push(`Strong alignment with ${item.themes.slice(0, 2).join(" & ")}.`);
-      }
+    } else {
+      reasons.push(
+        `Estimated ~\u20B9${diff.toLocaleString("en-IN")} above stated budget \u2014 adjust duration or stay tier to bring closer to target.`
+      );
+    }
+    if (item.themes.length > 0) {
+      reasons.push(`Strong alignment with ${item.themes.slice(0, 2).join(" & ")}.`);
+    }
+    return {
+      idx,
+      item,
+      estMid,
+      low,
+      high,
+      within,
+      diff,
+      reasons,
+      score: matchPoints + (within ? 5 : -2)
+    };
+  });
+  prescored.sort((a, b) => b.score - a.score);
+  const selectedTop = prescored.slice(0, 6);
+  const top = await Promise.all(
+    selectedTop.map(async ({ idx, item, estMid, low, high, within, diff, reasons }) => {
       const destGeo = await geocodePlaceReal(item.name);
       const distKm = originGeo.lat !== null && originGeo.lng !== null && destGeo.lat !== null && destGeo.lng !== null ? haversineKm(originGeo.lat, originGeo.lng, destGeo.lat, destGeo.lng) : null;
       return {
-        score: matchPoints + (within ? 5 : -2),
-        card: {
-          id: `ref-dest-${idx}`,
-          name: item.name,
-          regionOrCountry: item.regionOrCountry,
-          scope: item.scope,
-          imageKey: inferImageKey(item.name, item.themes),
-          shortDescription: item.shortDescription,
-          estimatedBudgetRangeInr: `\u20B9${low.toLocaleString("en-IN")} \u2013 \u20B9${high.toLocaleString("en-IN")} (estimated)`,
-          estimatedBudgetMidpointInr: estMid,
-          withinStatedBudget: within,
-          budgetDifferenceNote: within ? `Within stated budget (est. ~\u20B9${Math.abs(diff).toLocaleString("en-IN")} headroom)` : `Exceeds stated budget by ~\u20B9${diff.toLocaleString("en-IN")} (estimated)`,
-          suitableDurationLabel: `${item.recommendedDays}\u2013${item.recommendedDays + 1} days`,
-          recommendedDays: item.recommendedDays,
-          bestTravelMonths: item.bestTravelMonths,
-          distanceFromOriginKm: distKm,
-          distanceVerificationLabel: distKm !== null ? `${distKm.toLocaleString("en-IN")} km straight-line (verified coords)` : "Distance unverified (geocode unavailable)",
-          estimatedTravelTime: item.estimatedTravelTime,
-          personalityMatchReasons: reasons,
-          matchedThemes: item.themes,
-          seasonalFitNote: `Recommended window: ${item.bestTravelMonths} (checking ${input.month}).`,
-          highlights: item.highlights,
-          verificationStatus: "Curated Reference Catalog Estimate (non-AI)"
-        }
+        id: `ref-dest-${idx}`,
+        name: item.name,
+        regionOrCountry: item.regionOrCountry,
+        scope: item.scope,
+        imageKey: inferImageKey(item.name, item.themes),
+        shortDescription: item.shortDescription,
+        estimatedBudgetRangeInr: `\u20B9${low.toLocaleString("en-IN")} \u2013 \u20B9${high.toLocaleString("en-IN")} (estimated)`,
+        estimatedBudgetMidpointInr: estMid,
+        withinStatedBudget: within,
+        budgetDifferenceNote: within ? `Within stated budget (est. ~\u20B9${Math.abs(diff).toLocaleString("en-IN")} headroom)` : `Exceeds stated budget by ~\u20B9${diff.toLocaleString("en-IN")} (estimated)`,
+        suitableDurationLabel: `${item.recommendedDays}\u2013${item.recommendedDays + 1} days`,
+        recommendedDays: item.recommendedDays,
+        bestTravelMonths: item.bestTravelMonths,
+        distanceFromOriginKm: distKm,
+        distanceVerificationLabel: distKm !== null ? `${distKm.toLocaleString("en-IN")} km straight-line (verified coords)` : "Distance unverified (geocode unavailable)",
+        estimatedTravelTime: item.estimatedTravelTime,
+        personalityMatchReasons: reasons,
+        matchedThemes: item.themes,
+        seasonalFitNote: `Recommended window: ${item.bestTravelMonths} (checking ${input.month}).`,
+        highlights: item.highlights,
+        verificationStatus: "Curated Reference Catalog Estimate (non-AI)"
       };
     })
   );
-  scored.sort((a, b) => b.score - a.score);
-  const top = scored.slice(0, 6).map((s) => s.card);
   return {
     data: {
       origin: input.origin,
@@ -4700,6 +4711,22 @@ function mapErrorStatus(err) {
 function createApiApp(options = {}) {
   const isProd = options.isProd ?? process.env.NODE_ENV === "production";
   const app2 = express();
+  app2.use("/api", (req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+    } else {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+    }
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Accept");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app2.use(express.json({ limit: "1mb" }));
   app2.get("/api/health", (_req, res) => {
     const aiClient = getAiClient();
@@ -4857,6 +4884,20 @@ function handler(req, res) {
   }
   const reqWithBody = req;
   if (reqWithBody.body !== void 0 && reqWithBody.readableEnded && !reqWithBody._body) {
+    if (typeof reqWithBody.body === "string" && reqWithBody.body.trim()) {
+      try {
+        reqWithBody.body = JSON.parse(reqWithBody.body);
+      } catch {
+      }
+    } else if (Buffer.isBuffer(reqWithBody.body)) {
+      const text = reqWithBody.body.toString("utf8").trim();
+      if (text) {
+        try {
+          reqWithBody.body = JSON.parse(text);
+        } catch {
+        }
+      }
+    }
     reqWithBody._body = true;
   }
   return app(req, res);

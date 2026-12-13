@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, type AppRoute } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { KASHMIR_TRIP } from './data/presets';
-import { apiUrl, extractApiErrorMessage } from './lib/apiConfig';
+import { extractApiErrorMessage, fetchApi } from './lib/apiConfig';
 import {
   deleteUserTrip,
   listUserTrips,
@@ -245,20 +245,24 @@ function TripSimApp() {
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
       try {
-        const res = await fetch(apiUrl(`/api/simulate/${agent}`), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
+        const res = await fetchApi(
+          `/api/simulate/${agent}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              ...params,
+              ...(options?.forceRefresh ? { forceRefresh: true } : {}),
+              ...(options?.contextNote ? { contextNote: options.contextNote } : {}),
+            }),
+            signal: controller.signal,
           },
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            ...params,
-            ...(options?.forceRefresh ? { forceRefresh: true } : {}),
-            ...(options?.contextNote ? { contextNote: options.contextNote } : {}),
-          }),
-          signal: controller.signal,
-        });
+          `${agent} agent`
+        );
         const payload = await parseAgentApiResponse(res, `${agent} agent`);
 
         if (simulationRunIdRef.current !== runId) return;
@@ -461,16 +465,20 @@ function TripSimApp() {
     const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
     try {
-      const res = await fetch(apiUrl(`/api/simulate/transport/${subagent}`), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
+      const res = await fetchApi(
+        `/api/simulate/transport/${subagent}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({ ...params, forceRefresh: true }),
+          signal: controller.signal,
         },
-        credentials: 'same-origin',
-        body: JSON.stringify({ ...params, forceRefresh: true }),
-        signal: controller.signal,
-      });
+        `${subagent} transport agent`
+      );
       const payload = await parseAgentApiResponse(res, `${subagent} transport agent`);
       if (simulationRunIdRef.current !== runId) return;
       if (!res.ok || !payload.data) {
@@ -527,20 +535,24 @@ function TripSimApp() {
     const timeoutId = window.setTimeout(() => controller.abort(), 50000);
 
     try {
-      const res = await fetch(apiUrl('/api/simulate/itinerary/day'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
+      const res = await fetchApi(
+        '/api/simulate/itinerary/day',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            ...params,
+            dayNumber,
+            existingDaysSummary,
+          }),
+          signal: controller.signal,
         },
-        credentials: 'same-origin',
-        body: JSON.stringify({
-          ...params,
-          dayNumber,
-          existingDaysSummary,
-        }),
-        signal: controller.signal,
-      });
+        `Day ${dayNumber} regenerator`
+      );
       const payload = await parseAgentApiResponse(res, `Day ${dayNumber} regenerator`);
       if (simulationRunIdRef.current !== runId) return;
       if (!res.ok || !payload.data) {

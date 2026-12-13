@@ -1,4 +1,4 @@
-import { apiUrl, extractApiErrorMessage } from './apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from './apiConfig';
 import {
   resolveImageKey,
   type AlternativeDestinationsResult,
@@ -37,31 +37,22 @@ async function postDiscoverApi<T>(
   const timeoutId = window.setTimeout(() => controller.abort(), 55000);
 
   try {
-    const res = await fetch(apiUrl(endpoint), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const res = await fetchApi(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify(body),
+        signal: controller.signal,
       },
-      credentials: 'same-origin',
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+      label
+    );
 
-    const text = (await res.text()).trim();
-    if (!text) {
-      throw new Error(`${label} returned an empty response (HTTP ${res.status}).`);
-    }
-    if (text.startsWith('<') || text.toLowerCase().startsWith('<!doctype')) {
-      throw new Error(`${label} returned HTML instead of JSON. Verify the backend server is running.`);
-    }
-
-    let parsed: { data?: T; error?: unknown };
-    try {
-      parsed = JSON.parse(text) as { data?: T; error?: unknown };
-    } catch {
-      throw new Error(`${label} returned invalid JSON (HTTP ${res.status}).`);
-    }
+    const parsed = await parseApiJson<{ data?: T; error?: unknown }>(res, label);
 
     if (!res.ok || !parsed.data || typeof parsed.data !== 'object') {
       throw new Error(

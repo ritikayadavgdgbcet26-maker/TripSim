@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { extractApiErrorMessage } from '../../lib/apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from '../../lib/apiConfig';
 import type { TripPlan, WeatherIntelResponse } from '../../types/trip';
 
 interface WeatherIntelPanelProps {
@@ -28,10 +28,15 @@ export function WeatherIntelPanel({ trip, onWeatherLoaded }: WeatherIntelPanelPr
       });
       if (trip.startDate) params.set('startDate', trip.startDate);
 
-      const res = await fetch(`/api/intel/weather?${params.toString()}`, {
-        headers: { Accept: 'application/json' },
-      });
-      const payload = (await res.json()) as WeatherIntelResponse & { error?: unknown };
+      const res = await fetchApi(
+        `/api/intel/weather?${params.toString()}`,
+        { headers: { Accept: 'application/json' }, credentials: 'same-origin' },
+        'Weather Intelligence'
+      );
+      const payload = await parseApiJson<WeatherIntelResponse & { error?: unknown }>(
+        res,
+        'Weather Intelligence'
+      );
       if (!res.ok) {
         throw new Error(
           extractApiErrorMessage(payload.error, 'Could not retrieve weather forecast.')

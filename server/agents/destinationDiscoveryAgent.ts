@@ -295,41 +295,63 @@ async function buildReferenceDiscovery(input: DestinationDiscoveryInput) {
   const q = (input.searchQuery || '').trim().toLowerCase();
   const traitsLower = input.selectedTraits.map((t) => t.toLowerCase());
 
-  const scored = await Promise.all(
-    filteredPool.map(async (item, idx) => {
-      const estMid = Math.round(
-        (item.baseTransitPerPersonInr + item.baseDailyPerPersonInr * input.days) * input.travelers
+  const prescored = filteredPool.map((item, idx) => {
+    const estMid = Math.round(
+      (item.baseTransitPerPersonInr + item.baseDailyPerPersonInr * input.days) * input.travelers
+    );
+    const low = Math.round(estMid * 0.85);
+    const high = Math.round(estMid * 1.18);
+    const within = estMid <= input.budgetInr;
+    const diff = estMid - input.budgetInr;
+
+    let matchPoints = 0;
+    const reasons: string[] = [];
+    for (const th of item.themes) {
+      if (traitsLower.some((t) => th.toLowerCase().includes(t) || t.includes(th.toLowerCase()))) {
+        matchPoints += 3;
+      }
+    }
+    if (
+      q &&
+      `${item.name} ${item.regionOrCountry} ${item.shortDescription} ${item.themes.join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    ) {
+      matchPoints += 5;
+      reasons.push(`Matches search focus "${input.searchQuery}".`);
+    }
+    if (within) {
+      matchPoints += 4;
+      reasons.push(
+        `Estimated total (~₹${estMid.toLocaleString('en-IN')}) fits within your ₹${input.budgetInr.toLocaleString('en-IN')} budget.`
       );
-      const low = Math.round(estMid * 0.85);
-      const high = Math.round(estMid * 1.18);
-      const within = estMid <= input.budgetInr;
-      const diff = estMid - input.budgetInr;
+    } else {
+      reasons.push(
+        `Estimated ~₹${diff.toLocaleString('en-IN')} above stated budget — adjust duration or stay tier to bring closer to target.`
+      );
+    }
+    if (item.themes.length > 0) {
+      reasons.push(`Strong alignment with ${item.themes.slice(0, 2).join(' & ')}.`);
+    }
 
-      let matchPoints = 0;
-      const reasons: string[] = [];
-      for (const th of item.themes) {
-        if (traitsLower.some((t) => th.toLowerCase().includes(t) || t.includes(th.toLowerCase()))) {
-          matchPoints += 3;
-        }
-      }
-      if (q && `${item.name} ${item.regionOrCountry} ${item.shortDescription} ${item.themes.join(' ')}`.toLowerCase().includes(q)) {
-        matchPoints += 5;
-        reasons.push(`Matches search focus "${input.searchQuery}".`);
-      }
-      if (within) {
-        matchPoints += 4;
-        reasons.push(
-          `Estimated total (~₹${estMid.toLocaleString('en-IN')}) fits within your ₹${input.budgetInr.toLocaleString('en-IN')} budget.`
-        );
-      } else {
-        reasons.push(
-          `Estimated ~₹${diff.toLocaleString('en-IN')} above stated budget — adjust duration or stay tier to bring closer to target.`
-        );
-      }
-      if (item.themes.length > 0) {
-        reasons.push(`Strong alignment with ${item.themes.slice(0, 2).join(' & ')}.`);
-      }
+    return {
+      idx,
+      item,
+      estMid,
+      low,
+      high,
+      within,
+      diff,
+      reasons,
+      score: matchPoints + (within ? 5 : -2),
+    };
+  });
 
+  prescored.sort((a, b) => b.score - a.score);
+  const selectedTop = prescored.slice(0, 6);
+
+  const top = await Promise.all(
+    selectedTop.map(async ({ idx, item, estMid, low, high, within, diff, reasons }) => {
       const destGeo = await geocodePlaceReal(item.name);
       const distKm =
         originGeo.lat !== null && originGeo.lng !== null && destGeo.lat !== null && destGeo.lng !== null
@@ -337,41 +359,35 @@ async function buildReferenceDiscovery(input: DestinationDiscoveryInput) {
           : null;
 
       return {
-        score: matchPoints + (within ? 5 : -2),
-        card: {
-          id: `ref-dest-${idx}`,
-          name: item.name,
-          regionOrCountry: item.regionOrCountry,
-          scope: item.scope,
-          imageKey: inferImageKey(item.name, item.themes),
-          shortDescription: item.shortDescription,
-          estimatedBudgetRangeInr: `₹${low.toLocaleString('en-IN')} – ₹${high.toLocaleString('en-IN')} (estimated)`,
-          estimatedBudgetMidpointInr: estMid,
-          withinStatedBudget: within,
-          budgetDifferenceNote: within
-            ? `Within stated budget (est. ~₹${Math.abs(diff).toLocaleString('en-IN')} headroom)`
-            : `Exceeds stated budget by ~₹${diff.toLocaleString('en-IN')} (estimated)`,
-          suitableDurationLabel: `${item.recommendedDays}–${item.recommendedDays + 1} days`,
-          recommendedDays: item.recommendedDays,
-          bestTravelMonths: item.bestTravelMonths,
-          distanceFromOriginKm: distKm,
-          distanceVerificationLabel:
-            distKm !== null
-              ? `${distKm.toLocaleString('en-IN')} km straight-line (verified coords)`
-              : 'Distance unverified (geocode unavailable)',
-          estimatedTravelTime: item.estimatedTravelTime,
-          personalityMatchReasons: reasons,
-          matchedThemes: item.themes,
-          seasonalFitNote: `Recommended window: ${item.bestTravelMonths} (checking ${input.month}).`,
-          highlights: item.highlights,
-          verificationStatus: 'Curated Reference Catalog Estimate (non-AI)',
-        },
+        id: `ref-dest-${idx}`,
+        name: item.name,
+        regionOrCountry: item.regionOrCountry,
+        scope: item.scope,
+        imageKey: inferImageKey(item.name, item.themes),
+        shortDescription: item.shortDescription,
+        estimatedBudgetRangeInr: `₹${low.toLocaleString('en-IN')} – ₹${high.toLocaleString('en-IN')} (estimated)`,
+        estimatedBudgetMidpointInr: estMid,
+        withinStatedBudget: within,
+        budgetDifferenceNote: within
+          ? `Within stated budget (est. ~₹${Math.abs(diff).toLocaleString('en-IN')} headroom)`
+          : `Exceeds stated budget by ~₹${diff.toLocaleString('en-IN')} (estimated)`,
+        suitableDurationLabel: `${item.recommendedDays}–${item.recommendedDays + 1} days`,
+        recommendedDays: item.recommendedDays,
+        bestTravelMonths: item.bestTravelMonths,
+        distanceFromOriginKm: distKm,
+        distanceVerificationLabel:
+          distKm !== null
+            ? `${distKm.toLocaleString('en-IN')} km straight-line (verified coords)`
+            : 'Distance unverified (geocode unavailable)',
+        estimatedTravelTime: item.estimatedTravelTime,
+        personalityMatchReasons: reasons,
+        matchedThemes: item.themes,
+        seasonalFitNote: `Recommended window: ${item.bestTravelMonths} (checking ${input.month}).`,
+        highlights: item.highlights,
+        verificationStatus: 'Curated Reference Catalog Estimate (non-AI)',
       };
     })
   );
-
-  scored.sort((a, b) => b.score - a.score);
-  const top = scored.slice(0, 6).map((s) => s.card);
 
   return {
     data: {

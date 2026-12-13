@@ -1,4 +1,4 @@
-import { extractApiErrorMessage } from './apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from './apiConfig';
 import { getTripStorageKey } from './tripIntelligence';
 import type {
   BookingItemStatus,
@@ -19,35 +19,22 @@ async function postTravelIntel<T>(
   const timeoutId = window.setTimeout(() => controller.abort(), 35000);
 
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const res = await fetchApi(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify(body),
+        signal: controller.signal,
       },
-      credentials: 'same-origin',
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+      label
+    );
 
-    const rawText = await res.text();
-    const trimmed = rawText.trim();
-
-    if (!trimmed) {
-      throw new Error(`${label} returned an empty response (HTTP ${res.status}).`);
-    }
-    if (trimmed.startsWith('<') || trimmed.toLowerCase().startsWith('<!doctype')) {
-      throw new Error(
-        `${label} returned HTML instead of JSON. Please verify the TripSim server is running.`
-      );
-    }
-
-    let parsed: { data?: T; error?: unknown };
-    try {
-      parsed = JSON.parse(trimmed) as { data?: T; error?: unknown };
-    } catch {
-      throw new Error(`${label} returned invalid JSON (HTTP ${res.status}).`);
-    }
+    const parsed = await parseApiJson<{ data?: T; error?: unknown }>(res, label);
 
     if (!res.ok || !parsed.data || typeof parsed.data !== 'object') {
       throw new Error(

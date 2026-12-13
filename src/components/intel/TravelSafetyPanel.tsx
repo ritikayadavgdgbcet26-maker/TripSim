@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { extractApiErrorMessage } from '../../lib/apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from '../../lib/apiConfig';
 import type { TravelSafetyResponse, TripPlan } from '../../types/trip';
 
 interface TravelSafetyPanelProps {
@@ -17,11 +17,15 @@ export function TravelSafetyPanel({ trip }: TravelSafetyPanelProps) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
+      const res = await fetchApi(
         `/api/intel/safety?destination=${encodeURIComponent(trip.destination)}`,
-        { headers: { Accept: 'application/json' } }
+        { headers: { Accept: 'application/json' }, credentials: 'same-origin' },
+        'Travel Safety'
       );
-      const payload = (await res.json()) as TravelSafetyResponse & { error?: unknown };
+      const payload = await parseApiJson<TravelSafetyResponse & { error?: unknown }>(
+        res,
+        'Travel Safety'
+      );
       if (!res.ok) {
         throw new Error(
           extractApiErrorMessage(payload.error, 'Could not retrieve safety information.')

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { extractApiErrorMessage } from '../../lib/apiConfig';
+import { extractApiErrorMessage, fetchApi, parseApiJson } from '../../lib/apiConfig';
 import type { TripPlan, VerifiedHiddenGemLink } from '../../types/trip';
 
 interface HiddenGemsPanelProps {
@@ -17,14 +17,15 @@ export function HiddenGemsPanel({ trip }: HiddenGemsPanelProps) {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
+      const res = await fetchApi(
         `/api/intel/hidden-gems?destination=${encodeURIComponent(trip.destination)}`,
-        { headers: { Accept: 'application/json' } }
+        { headers: { Accept: 'application/json' }, credentials: 'same-origin' },
+        'Hidden Gems'
       );
-      const payload = (await res.json()) as {
+      const payload = await parseApiJson<{
         items?: VerifiedHiddenGemLink[];
         error?: unknown;
-      };
+      }>(res, 'Hidden Gems');
       if (!res.ok) {
         throw new Error(
           extractApiErrorMessage(payload.error, 'Could not load verified local landmarks.')

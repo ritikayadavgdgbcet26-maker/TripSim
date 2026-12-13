@@ -2,7 +2,9 @@ import OpenAI from 'openai';
 import type { SimulateRequestBody } from './types.ts';
 
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-export const DEFAULT_MODEL = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+const RAW_GROQ_MODEL = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
+export const DEFAULT_MODEL =
+  RAW_GROQ_MODEL === 'gpt-oss-120b' ? 'openai/gpt-oss-120b' : RAW_GROQ_MODEL;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 250;
 const MAX_CONCURRENT_CALLS = 3;

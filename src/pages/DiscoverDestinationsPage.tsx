@@ -568,6 +568,17 @@ export function DiscoverDestinationsPage({
               </button>
             )}
             <button
+              type="button"
+              disabled={discoverLoading}
+              onClick={() => void runDiscoveryPipeline({ useReferenceCatalog: true })}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md border border-light-outline-variant text-xs font-semibold text-light-on-surface hover:bg-light-surface-container-low disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <span className="material-symbols-outlined text-base" aria-hidden="true">
+                menu_book
+              </span>
+              <span>Reference Atlas (Non-AI)</span>
+            </button>
+            <button
               type="submit"
               disabled={discoverLoading}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-md bg-light-primary text-light-on-primary text-sm font-semibold hover:bg-light-primary-container transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"

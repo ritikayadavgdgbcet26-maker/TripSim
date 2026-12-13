@@ -107,7 +107,7 @@ export async function geocodePlaceReal(query: string): Promise<CachedGeocodeResu
           Accept: 'application/json',
         },
       },
-      3500
+      2500
     );
     if (resp.ok && Array.isArray(resp.data) && resp.data.length > 0) {
       const top = resp.data[0] as {
