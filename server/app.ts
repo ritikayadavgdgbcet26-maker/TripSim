@@ -56,7 +56,7 @@ export function createApiApp(options: { isProd?: boolean } = {}): express.Expres
       transportSubAgents: VALID_TRANSPORT_MODES,
       groqConfigured: Boolean(aiClient),
       aiConfigured: Boolean(aiClient),
-      provider: aiClient?.provider ?? null,
+      provider: aiClient ? 'groq' : null,
     });
   });
 
@@ -84,7 +84,7 @@ export function createApiApp(options: { isProd?: boolean } = {}): express.Expres
     if (!ai) {
       res.status(500).json({
         error:
-          'No AI API key is configured on the server. Add GROQ_API_KEY or GEMINI_API_KEY in your environment variables.',
+          'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.',
       });
       return;
     }
@@ -120,7 +120,7 @@ export function createApiApp(options: { isProd?: boolean } = {}): express.Expres
     if (!ai) {
       res.status(500).json({
         error:
-          'No AI API key is configured on the server. Add GROQ_API_KEY or GEMINI_API_KEY in your environment variables.',
+          'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.',
       });
       return;
     }
@@ -154,7 +154,7 @@ export function createApiApp(options: { isProd?: boolean } = {}): express.Expres
     if (!ai) {
       res.status(500).json({
         error:
-          'No AI API key is configured on the server. Add GROQ_API_KEY or GEMINI_API_KEY in your environment variables.',
+          'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.',
       });
       return;
     }

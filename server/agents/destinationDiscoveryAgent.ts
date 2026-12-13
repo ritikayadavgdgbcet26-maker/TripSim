@@ -406,7 +406,7 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
   const ai = getAiClient();
   if (!ai) {
     throw new Error(
-      'No AI API key is configured on the server. Add GEMINI_API_KEY or GROQ_API_KEY in Settings > Secrets.'
+      'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.'
     );
   }
 
@@ -542,7 +542,7 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
       travelers: input.travelers,
       scope: input.scope,
       mode: 'groq_ai' as const,
-      sourceAttribution: 'Groq AI Discovery Agent + Verified Google/OSM Coordinates',
+      sourceAttribution: 'Groq AI Discovery Agent + Verified OSM Coordinates',
       destinations: enriched,
       budgetGuidanceNote: res.data.budgetGuidanceNote,
       generatedAt: new Date().toISOString(),

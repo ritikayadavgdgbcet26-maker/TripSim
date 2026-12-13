@@ -789,7 +789,7 @@ export function createIntelRouter(): Router {
     if (!ai) {
       res.status(500).json({
         error:
-          'No AI API key is configured on the server. Add GEMINI_API_KEY or GROQ_API_KEY in Settings > Secrets.',
+          'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.',
       });
       return;
     }

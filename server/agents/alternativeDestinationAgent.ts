@@ -69,7 +69,7 @@ export async function runAlternativeDestinationAgent(input: AlternativeDestinati
   const ai = getAiClient();
   if (!ai) {
     throw new Error(
-      'No AI API key is configured on the server. Add GEMINI_API_KEY or GROQ_API_KEY in Settings > Secrets.'
+      'Groq API key is not configured on the server. Add GROQ_API_KEY in your server environment variables.'
     );
   }
 

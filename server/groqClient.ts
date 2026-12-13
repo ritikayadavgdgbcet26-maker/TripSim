@@ -1,10 +1,4 @@
 import OpenAI from 'openai';
-import { Type as GenAiType, type GoogleGenAI, type Schema as GenAiSchema } from '@google/genai';
-import {
-  executeStructuredAgentCall as executeGeminiCall,
-  formatGeminiError,
-  getAiClient as getGeminiClient,
-} from './geminiClient.ts';
 import type { SimulateRequestBody } from './types.ts';
 
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
@@ -13,9 +7,7 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 250;
 const MAX_CONCURRENT_CALLS = 3;
 
-export type GroqClient =
-  | { provider: 'groq'; client: OpenAI }
-  | { provider: 'gemini'; client: GoogleGenAI };
+export type GroqClient = OpenAI;
 
 export type SchemaTypeName = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean';
 
@@ -38,30 +30,6 @@ export const SchemaType = {
 
 export const Type = SchemaType;
 export type Schema = AgentSchema;
-
-function toGenAiSchema(schema: AgentSchema): GenAiSchema {
-  const typeMap: Record<SchemaTypeName, GenAiType> = {
-    object: GenAiType.OBJECT,
-    array: GenAiType.ARRAY,
-    string: GenAiType.STRING,
-    number: GenAiType.NUMBER,
-    integer: GenAiType.INTEGER,
-    boolean: GenAiType.BOOLEAN,
-  };
-
-  const out: GenAiSchema = {
-    type: typeMap[schema.type] ?? GenAiType.STRING,
-  };
-  if (schema.description) out.description = schema.description;
-  if (schema.required) out.required = schema.required;
-  if (schema.items) out.items = toGenAiSchema(schema.items);
-  if (schema.properties) {
-    out.properties = Object.fromEntries(
-      Object.entries(schema.properties).map(([k, v]) => [k, toGenAiSchema(v)])
-    );
-  }
-  return out;
-}
 
 interface CacheEntry<T> {
   value: T;
@@ -93,25 +61,13 @@ function releaseSlot(): void {
 
 export function getAiClient(): GroqClient | null {
   const groqKey = process.env.GROQ_API_KEY?.trim();
-  if (groqKey && groqKey !== 'MY_GROQ_API_KEY') {
-    return {
-      provider: 'groq',
-      client: new OpenAI({
-        apiKey: groqKey,
-        baseURL: GROQ_BASE_URL,
-      }),
-    };
+  if (!groqKey || groqKey === 'MY_GROQ_API_KEY') {
+    return null;
   }
-
-  const geminiClient = getGeminiClient();
-  if (geminiClient) {
-    return {
-      provider: 'gemini',
-      client: geminiClient,
-    };
-  }
-
-  return null;
+  return new OpenAI({
+    apiKey: groqKey,
+    baseURL: GROQ_BASE_URL,
+  });
 }
 
 export function buildTripCacheKey(
@@ -192,11 +148,34 @@ export function parseAgentJson(rawText: string): Record<string, unknown> | null 
   return null;
 }
 
+function extractErrorText(err: unknown): string {
+  if (!err) return 'Groq simulation agent failed.';
+  if (typeof err === 'string') return err.trim() || 'Groq simulation agent failed.';
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    if (obj.error && typeof obj.error === 'object') {
+      const nested = obj.error as Record<string, unknown>;
+      if (typeof nested.message === 'string' && nested.message.trim()) {
+        return nested.message.trim();
+      }
+    }
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      return obj.message.trim();
+    }
+    try {
+      return JSON.stringify(obj);
+    } catch {
+      return 'Groq simulation agent failed.';
+    }
+  }
+  return String(err);
+}
+
 export function formatGroqError(err: unknown): { status: number; message: string } {
   const errObj = err as {
     status?: unknown;
     code?: unknown;
-    message?: unknown;
     error?: { message?: unknown; code?: unknown; type?: unknown };
   };
   const statusFromErr = typeof errObj?.status === 'number' ? errObj.status : undefined;
@@ -206,22 +185,8 @@ export function formatGroqError(err: unknown): { status: number; message: string
       : typeof errObj?.error?.code === 'string'
       ? errObj.error.code
       : '';
-  const rawMessage =
-    (typeof errObj?.error?.message === 'string' && errObj.error.message.trim()) ||
-    (err instanceof Error ? err.message : String(err || 'Simulation agent failed.'));
-
+  const rawMessage = extractErrorText(err);
   const combined = `${statusFromErr ?? ''} ${codeFromErr} ${rawMessage}`.toLowerCase();
-
-  if (
-    combined.includes('resource_exhausted') ||
-    combined.includes('api_key_invalid') ||
-    combined.includes('api key not valid') ||
-    combined.includes('permission_denied') ||
-    combined.includes('gemini') ||
-    (!process.env.GROQ_API_KEY?.trim() && Boolean(process.env.GEMINI_API_KEY?.trim()))
-  ) {
-    return formatGeminiError(err);
-  }
 
   if (
     statusFromErr === 429 ||
@@ -269,7 +234,7 @@ export function formatGroqError(err: unknown): { status: number; message: string
   if (combined.includes('timed out') || combined.includes('aborted')) {
     return {
       status: 504,
-      message: rawMessage.includes('timed out') ? rawMessage : 'AI request timed out. Please retry.',
+      message: rawMessage.includes('timed out') ? rawMessage : 'Groq AI request timed out. Please retry.',
     };
   }
 
@@ -318,19 +283,6 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
   bypassCache = false,
   timeoutMs = 45000,
 }: GroqCallOptions): Promise<GroqCallResult<T>> {
-  if (ai.provider === 'gemini') {
-    return executeGeminiCall<T>({
-      ai: ai.client,
-      agentLabel,
-      systemInstruction,
-      prompt,
-      schema: toGenAiSchema(schema),
-      cacheKey,
-      bypassCache,
-      timeoutMs,
-    });
-  }
-
   if (cacheKey && !bypassCache) {
     const hit = getFromCache<T>(cacheKey);
     if (hit) {
@@ -349,7 +301,7 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
     }, timeoutMs);
 
     try {
-      const response = await ai.client.chat.completions.create(
+      const response = await ai.chat.completions.create(
         {
           model: DEFAULT_MODEL,
           temperature: 0.35,
@@ -385,10 +337,11 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
 
       return { data: parsed as T, cached: false };
     } catch (err) {
-      lastError = controller.signal.aborted && controller.signal.reason instanceof Error
-        ? controller.signal.reason
-        : err;
-      const msg = (lastError instanceof Error ? lastError.message : String(lastError)).toLowerCase();
+      lastError =
+        controller.signal.aborted && controller.signal.reason instanceof Error
+          ? controller.signal.reason
+          : err;
+      const msg = extractErrorText(lastError).toLowerCase();
       const status = (err as { status?: unknown })?.status;
       // Retry once on transient network/503/JSON generation hiccup, but never double-burn 429 quota
       const isTransient =

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, type AppRoute } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { KASHMIR_TRIP } from './data/presets';
+import { extractApiErrorMessage } from './lib/apiConfig';
 import {
   deleteUserTrip,
   listUserTrips,
@@ -73,7 +74,7 @@ function createAgentsState(status: 'idle' | 'loading' | 'success'): AgentsStateM
 async function parseAgentApiResponse(
   res: Response,
   label: string
-): Promise<{ error?: string; data?: unknown; cached?: boolean }> {
+): Promise<{ error?: unknown; data?: unknown; cached?: boolean }> {
   const contentType = res.headers.get('content-type') || '';
   const rawText = await res.text();
   const trimmed = rawText.trim();
@@ -97,7 +98,7 @@ async function parseAgentApiResponse(
   }
 
   try {
-    return JSON.parse(trimmed) as { error?: string; data?: unknown; cached?: boolean };
+    return JSON.parse(trimmed) as { error?: unknown; data?: unknown; cached?: boolean };
   } catch {
     throw new Error(
       `The ${label} returned an invalid JSON response (HTTP ${res.status}). Please retry.`
@@ -260,7 +261,9 @@ function TripSimApp() {
         if (simulationRunIdRef.current !== runId) return;
 
         if (!res.ok || !payload.data) {
-          throw new Error(payload.error || `The ${agent} agent could not complete.`);
+          throw new Error(
+            extractApiErrorMessage(payload.error, `The ${agent} agent could not complete.`)
+          );
         }
 
         const data = payload.data;
@@ -468,7 +471,9 @@ function TripSimApp() {
       const payload = await parseAgentApiResponse(res, `${subagent} transport agent`);
       if (simulationRunIdRef.current !== runId) return;
       if (!res.ok || !payload.data) {
-        throw new Error(payload.error || `Failed to refresh ${subagent} intelligence.`);
+        throw new Error(
+          extractApiErrorMessage(payload.error, `Failed to refresh ${subagent} intelligence.`)
+        );
       }
 
       setActiveTrip((prev) => {
@@ -536,7 +541,9 @@ function TripSimApp() {
       const payload = await parseAgentApiResponse(res, `Day ${dayNumber} regenerator`);
       if (simulationRunIdRef.current !== runId) return;
       if (!res.ok || !payload.data) {
-        throw new Error(payload.error || `Could not regenerate Day ${dayNumber}.`);
+        throw new Error(
+          extractApiErrorMessage(payload.error, `Could not regenerate Day ${dayNumber}.`)
+        );
       }
 
       const freshDay = payload.data as ItineraryDay;

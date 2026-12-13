@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { extractApiErrorMessage } from '../../lib/apiConfig';
 import { buildLocalPlanBFallbacks } from '../../lib/tripIntelligence';
 import type {
   PlanBResponseData,
@@ -68,9 +69,11 @@ export function PlanBPanel({
           forceRefresh,
         }),
       });
-      const payload = (await res.json()) as { data?: PlanBResponseData; error?: string };
+      const payload = (await res.json()) as { data?: PlanBResponseData; error?: unknown };
       if (!res.ok || !payload.data) {
-        throw new Error(payload.error || 'Plan B Agent could not generate alternatives.');
+        throw new Error(
+          extractApiErrorMessage(payload.error, 'Plan B Agent could not generate alternatives.')
+        );
       }
       setAiResult(payload.data);
     } catch (err) {

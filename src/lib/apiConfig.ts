@@ -41,3 +41,29 @@ export async function parseApiJson<T>(res: Response, label: string): Promise<T> 
     throw new Error(`${label} returned invalid JSON (HTTP ${res.status}). Please retry.`);
   }
 }
+
+export function extractApiErrorMessage(errField: unknown, fallback: string): string {
+  if (typeof errField === 'string') {
+    const trimmed = errField.trim();
+    if (trimmed && trimmed !== '[object Object]') return trimmed;
+    return fallback;
+  }
+  if (errField && typeof errField === 'object') {
+    const obj = errField as Record<string, unknown>;
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      const code = typeof obj.code === 'string' && obj.code.trim() ? ` (${obj.code.trim()})` : '';
+      return `${obj.message.trim()}${code}`;
+    }
+    if (obj.error) {
+      return extractApiErrorMessage(obj.error, fallback);
+    }
+    try {
+      const json = JSON.stringify(obj);
+      if (json && json !== '{}') return json;
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+

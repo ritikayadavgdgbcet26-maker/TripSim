@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { extractApiErrorMessage } from '../../lib/apiConfig';
 import type { TravelSafetyResponse, TripPlan } from '../../types/trip';
 
 interface TravelSafetyPanelProps {
@@ -20,9 +21,11 @@ export function TravelSafetyPanel({ trip }: TravelSafetyPanelProps) {
         `/api/intel/safety?destination=${encodeURIComponent(trip.destination)}`,
         { headers: { Accept: 'application/json' } }
       );
-      const payload = (await res.json()) as TravelSafetyResponse & { error?: string };
+      const payload = (await res.json()) as TravelSafetyResponse & { error?: unknown };
       if (!res.ok) {
-        throw new Error(payload.error || 'Could not retrieve safety information.');
+        throw new Error(
+          extractApiErrorMessage(payload.error, 'Could not retrieve safety information.')
+        );
       }
       lastDestRef.current = trip.destination;
       setSafety(payload);

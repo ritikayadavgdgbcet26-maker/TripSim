@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { extractApiErrorMessage } from '../../lib/apiConfig';
 import type { TripPlan, VerifiedHiddenGemLink } from '../../types/trip';
 
 interface HiddenGemsPanelProps {
@@ -22,10 +23,12 @@ export function HiddenGemsPanel({ trip }: HiddenGemsPanelProps) {
       );
       const payload = (await res.json()) as {
         items?: VerifiedHiddenGemLink[];
-        error?: string;
+        error?: unknown;
       };
       if (!res.ok) {
-        throw new Error(payload.error || 'Could not load verified local landmarks.');
+        throw new Error(
+          extractApiErrorMessage(payload.error, 'Could not load verified local landmarks.')
+        );
       }
       lastDestRef.current = trip.destination;
       setVerifiedGems(Array.isArray(payload.items) ? payload.items : []);

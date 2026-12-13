@@ -1,3 +1,4 @@
+import { extractApiErrorMessage } from './apiConfig';
 import { getTripStorageKey } from './tripIntelligence';
 import type {
   BookingItemStatus,
@@ -41,15 +42,17 @@ async function postTravelIntel<T>(
       );
     }
 
-    let parsed: { data?: T; error?: string };
+    let parsed: { data?: T; error?: unknown };
     try {
-      parsed = JSON.parse(trimmed) as { data?: T; error?: string };
+      parsed = JSON.parse(trimmed) as { data?: T; error?: unknown };
     } catch {
       throw new Error(`${label} returned invalid JSON (HTTP ${res.status}).`);
     }
 
     if (!res.ok || !parsed.data || typeof parsed.data !== 'object') {
-      throw new Error(parsed.error || `${label} failed (HTTP ${res.status}).`);
+      throw new Error(
+        extractApiErrorMessage(parsed.error, `${label} failed (HTTP ${res.status}).`)
+      );
     }
 
     return parsed.data;
