@@ -1,8 +1,9 @@
 {
+  "version": 2,
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api?__vercel_path=$1"
+      "destination": "/api/index.js?__vercel_path=$1"
     },
     {
       "source": "/((?!api/).*)",

@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import type { SimulateRequestBody } from './types.ts';
 
 export const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-export const DEFAULT_MODEL = process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile';
+export const DEFAULT_MODEL = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 250;
 const MAX_CONCURRENT_CALLS = 3;
@@ -306,6 +306,7 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
           model: DEFAULT_MODEL,
           temperature: 0.35,
           max_tokens: 8192,
+          ...(DEFAULT_MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' as const } : {}),
           response_format: { type: 'json_object' },
           messages: [
             {

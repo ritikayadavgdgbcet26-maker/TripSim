@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && esbuild server/vercelEntry.ts --platform=node --bundle --packages=external --format=esm --outfile=api/index.mjs",
+    "build": "vite build && esbuild server/vercelEntry.ts --platform=node --bundle --packages=external --format=esm --outfile=api/index.js",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
