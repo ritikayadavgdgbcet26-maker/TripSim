@@ -1,10 +1,11 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -53,14 +54,47 @@ const app: FirebaseApp | null = isFirebaseConfigured ? initializeApp(firebaseCon
 export const db: Firestore | null = app ? getFirestore(app) : null;
 export const auth: Auth | null = app ? getAuth(app) : null;
 
+const USERNAME_DOMAIN = '@users.tripsim.app';
+
+function toInternalAuthEmail(usernameOrEmail: string): { email: string; cleanUsername: string } {
+  const raw = usernameOrEmail.trim();
+  if (!raw) {
+    throw new Error('Please enter a username.');
+  }
+
+  if (raw.includes('@')) {
+    const email = raw.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error('Please enter a valid username or email address.');
+    }
+    return {
+      email,
+      cleanUsername: email.split('@')[0],
+    };
+  }
+
+  const normalized = raw.toLowerCase().replace(/\s+/g, '');
+  if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(normalized)) {
+    throw new Error(
+      'Username must be 3–32 characters (letters, numbers, ".", "_", or "-") and start with a letter or number.'
+    );
+  }
+
+  return {
+    email: `${normalized}${USERNAME_DOMAIN}`,
+    cleanUsername: normalized,
+  };
+}
+
 export function toAuthUser(user: User): AuthUser {
-  const email = user.email ?? null;
-  const fallbackUsername = email ? email.split('@')[0] : user.uid.slice(0, 8);
+  const rawEmail = user.email ?? null;
+  const isSynthetic = Boolean(rawEmail && rawEmail.endsWith(USERNAME_DOMAIN));
+  const fallbackUsername = rawEmail ? rawEmail.split('@')[0] : user.uid.slice(0, 8);
   return {
     id: user.uid,
     username: fallbackUsername,
     displayName: user.displayName?.trim() || fallbackUsername,
-    email,
+    email: isSynthetic ? null : rawEmail,
     createdAtMs: user.metadata.creationTime ? Date.parse(user.metadata.creationTime) || Date.now() : Date.now(),
   };
 }
@@ -139,17 +173,48 @@ export function subscribeToAuthChanges(callback: (user: AuthUser | null) => void
   });
 }
 
-export async function signInWithGoogle(loginHint?: string): Promise<AuthUser> {
+export async function registerWithUsernamePassword(
+  usernameOrEmail: string,
+  password: string,
+  displayName?: string
+): Promise<AuthUser> {
   if (!auth) {
     throw new Error(
-      'Firebase is not configured. Add VITE_FIREBASE_* variables in Settings > Secrets and restart the server.'
+      'Firebase is not configured. Add VITE_FIREBASE_* environment variables and rebuild.'
     );
   }
-  const provider = new GoogleAuthProvider();
-  if (loginHint && loginHint.trim()) {
-    provider.setCustomParameters({ login_hint: loginHint.trim() });
+  if (!password || password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
   }
-  const cred = await signInWithPopup(auth, provider);
+  const { email, cleanUsername } = toInternalAuthEmail(usernameOrEmail);
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  const finalDisplayName = displayName?.trim() || cleanUsername;
+  try {
+    await updateProfile(cred.user, { displayName: finalDisplayName });
+  } catch {
+    // Profile name update failure should not block account creation
+  }
+  return {
+    ...toAuthUser(cred.user),
+    username: cleanUsername,
+    displayName: finalDisplayName,
+  };
+}
+
+export async function loginWithUsernamePassword(
+  usernameOrEmail: string,
+  password: string
+): Promise<AuthUser> {
+  if (!auth) {
+    throw new Error(
+      'Firebase is not configured. Add VITE_FIREBASE_* environment variables and rebuild.'
+    );
+  }
+  if (!password) {
+    throw new Error('Please enter your password.');
+  }
+  const { email } = toInternalAuthEmail(usernameOrEmail);
+  const cred = await signInWithEmailAndPassword(auth, email, password);
   return toAuthUser(cred.user);
 }
 

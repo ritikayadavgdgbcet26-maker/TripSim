@@ -1,8 +1,8 @@
 # TripSim Security Specification (Phase 0)
 
 ## 1. Data Invariants
-1. **Strict Ownership**: Every document in `/trips/{tripId}` belongs to a single verified Firebase user (`ownerId == request.auth.uid`). No user can read, list, update, or delete another user's trips.
-2. **Verified Identity**: All writes require `request.auth != null && request.auth.token.email_verified == true`.
+1. **Strict Ownership**: Every document in `/trips/{tripId}` belongs to a single authenticated Firebase user (`ownerId == request.auth.uid`). No user can read, list, update, or delete another user's trips.
+2. **Authenticated Identity**: All reads and writes require `request.auth != null`.
 3. **Immutable Ownership & Creation Timestamp**: On updates, `ownerId` and `createdAt` must remain identical to `existing()`.
 4. **Server-Side Temporal Integrity**: `createdAt` (on create) and `updatedAt` (on create and update) must equal `request.time`.
 5. **Bounded Native Payloads**: All strings, lists, and nested `simulationData` arrays have strict type and size bounds. No shadow/extra fields are permitted (`hasOnly`).
@@ -10,7 +10,7 @@
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: `PERMISSION_DENIED`)
 1. **Unauthenticated Write**: Create `/trips/trip-1` with `request.auth == null`.
-2. **Unverified Email Write**: Create `/trips/trip-1` with `email_verified: false`.
+2. **Mismatched Owner Delete**: Delete `/trips/victim-trip` while signed in as `"attacker-uid"`.
 3. **Identity Spoofing**: Create `/trips/trip-1` with `ownerId: "victim-uid"` while signed in as `"attacker-uid"`.
 4. **Cross-Tenant Read**: `get` `/trips/victim-trip` while signed in as `"attacker-uid"`.
 5. **Blanket List Scraping**: `list` `/trips` without filtering `where("ownerId", "==", request.auth.uid)`.

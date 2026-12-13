@@ -78,7 +78,7 @@ export function MyTripsPage({
               </span>
             </span>
             <p className="text-sm text-light-on-surface-variant">
-              Sign in with Google to save custom AI simulations and sync your trips with Firebase.
+              Sign in or create an account to save custom AI simulations and sync your trips with Firebase.
             </p>
           </div>
           <button

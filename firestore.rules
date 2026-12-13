@@ -22,10 +22,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidCoordinatorSection(c) {
       return c == null || (
         c is map
@@ -188,13 +184,13 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(tripId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
 
-      allow create: if isVerified()
+      allow create: if isSignedIn()
         && isValidId(tripId)
         && isValidTrip(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if isSignedIn()
         && isValidId(tripId)
         && isValidTrip(incoming())
         && existing().ownerId == request.auth.uid
@@ -208,7 +204,7 @@ service cloud.firestore {
           'summaryText', 'imageKey', 'simulationData', 'updatedAt'
         ]);
 
-      allow delete: if isVerified() && isValidId(tripId) && existing().ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(tripId) && existing().ownerId == request.auth.uid;
     }
   }
 }

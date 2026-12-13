@@ -119,7 +119,7 @@ export function setCachedAgentResult<T>(key: string, value: T): void {
 }
 
 export function parseAgentJson(rawText: string): Record<string, unknown> | null {
-  let cleaned = rawText.trim();
+  let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fencedMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (fencedMatch && fencedMatch[1]) {
     cleaned = fencedMatch[1].trim();
