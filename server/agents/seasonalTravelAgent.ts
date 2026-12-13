@@ -125,7 +125,17 @@ export async function runSeasonalTravelAgent(input: SeasonalTravelInput) {
     bypassCache: Boolean(input.bypassCache),
   });
 
-  const rawClass = res.data.seasonClassification.toLowerCase();
+  const raw = res.data as Partial<Record<string, unknown>>;
+  const toStr = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim() : fallback;
+  const toStrArr = (v: unknown, fallback: string[]) => {
+    const arr = Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+      : [];
+    return arr.length > 0 ? arr : fallback;
+  };
+
+  const rawClass = toStr(raw.seasonClassification, 'Shoulder Season').toLowerCase();
   const seasonClassification: 'Peak Season' | 'Shoulder Season' | 'Off-Season / Monsoon' =
     rawClass.includes('off') || rawClass.includes('monsoon')
       ? 'Off-Season / Monsoon'
@@ -139,11 +149,22 @@ export async function runSeasonalTravelAgent(input: SeasonalTravelInput) {
       travelMonth: input.month,
       seasonClassification,
       historicalPatternLabel: 'Historical Seasonal Pattern (Estimated)' as const,
-      historicalWeatherSummary: res.data.historicalWeatherSummary,
-      monsoonAndWeatherRisks: res.data.monsoonAndWeatherRisks,
-      peakVsOffSeasonNote: res.data.peakVsOffSeasonNote,
-      seasonalActivities: (res.data.seasonalActivities ?? []).slice(0, 5),
-      travelAdvisories: (res.data.travelAdvisories ?? []).slice(0, 4),
+      historicalWeatherSummary: toStr(
+        raw.historicalWeatherSummary,
+        `Typical ${input.month} seasonal conditions for ${input.destination} vary by elevation and regional monsoon timing.`
+      ),
+      monsoonAndWeatherRisks: toStr(
+        raw.monsoonAndWeatherRisks,
+        'Check official regional weather advisories before confirming outdoor or hill transit.'
+      ),
+      peakVsOffSeasonNote: toStr(
+        raw.peakVsOffSeasonNote,
+        'Room rates and local crowd levels shift noticeably between peak and shoulder windows.'
+      ),
+      seasonalActivities: toStrArr(raw.seasonalActivities, [`Sightseeing in ${input.destination}`]).slice(0, 5),
+      travelAdvisories: toStrArr(raw.travelAdvisories, [
+        'Verify local road and weather advisories 48 hours before departure.',
+      ]).slice(0, 4),
       liveWeatherAvailable,
       liveWeatherWindowLabel,
       liveWeatherSummary,

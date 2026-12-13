@@ -19,5 +19,9 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
       req.url = `/api/${cleanSub}${qs ? `?${qs}` : ''}`;
     }
   }
+  const reqWithBody = req as IncomingMessage & { body?: unknown; _body?: boolean };
+  if (reqWithBody.body !== undefined && reqWithBody.readableEnded && !reqWithBody._body) {
+    reqWithBody._body = true;
+  }
   return app(req as never, res as never);
 }

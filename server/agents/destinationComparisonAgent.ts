@@ -128,35 +128,52 @@ export async function runDestinationComparisonAgent(input: DestinationComparison
     bypassCache: Boolean(input.bypassCache),
   });
 
-  const originGeo = await geocodePlaceReal(input.origin);
+  const originGeoPromise = geocodePlaceReal(input.origin);
+  const toStr = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim() : fallback;
+
   const entries = await Promise.all(
-    (res.data.entries ?? []).slice(0, 4).map(async (entry) => {
-      const destGeo = await geocodePlaceReal(`${entry.destination}, ${entry.regionOrCountry}`);
+    (Array.isArray(res.data.entries) ? res.data.entries : []).slice(0, 4).map(async (rawEntry, idx) => {
+      const entry = (rawEntry ?? {}) as Record<string, unknown>;
+      const destName = toStr(entry.destination, dests[idx] || `Destination ${idx + 1}`);
+      const regionOrCountry = toStr(entry.regionOrCountry, 'India');
+      const [originGeo, destGeo] = await Promise.all([
+        originGeoPromise,
+        geocodePlaceReal(`${destName}, ${regionOrCountry}`),
+      ]);
       const distKm =
         originGeo.lat !== null && originGeo.lng !== null && destGeo.lat !== null && destGeo.lng !== null
           ? haversineKm(originGeo.lat, originGeo.lng, destGeo.lat, destGeo.lng)
           : null;
 
+      const rawCost = toStr(entry.estimatedTotalTripCostInr, 'Varies (estimated)');
+      const attractions = Array.isArray(entry.majorAttractions)
+        ? entry.majorAttractions
+            .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+            .map((a) => a.trim())
+            .slice(0, 4)
+        : [];
+
       return {
-        destination: entry.destination,
-        regionOrCountry: entry.regionOrCountry,
-        imageKey: inferCompareImageKey(entry.destination, entry.themesHint),
-        estimatedTotalTripCostInr: entry.estimatedTotalTripCostInr.includes('estimated')
-          ? entry.estimatedTotalTripCostInr
-          : `${entry.estimatedTotalTripCostInr} (estimated)`,
-        budgetFitLabel: entry.budgetFitLabel,
+        destination: destName,
+        regionOrCountry,
+        imageKey: inferCompareImageKey(destName, toStr(entry.themesHint, '')),
+        estimatedTotalTripCostInr: rawCost.toLowerCase().includes('estimated')
+          ? rawCost
+          : `${rawCost} (estimated)`,
+        budgetFitLabel: toStr(entry.budgetFitLabel, 'Estimated budget fit'),
         distanceFromOriginKm: distKm,
         distanceVerificationLabel:
           distKm !== null
             ? `${distKm.toLocaleString('en-IN')} km straight-line (verified coords)`
             : 'Distance unverified',
-        estimatedTravelTime: entry.estimatedTravelTime,
-        accommodationOptions: entry.accommodationOptions,
-        majorAttractions: (entry.majorAttractions ?? []).slice(0, 4),
-        localTransport: entry.localTransport,
-        seasonalSuitability: entry.seasonalSuitability,
-        travelConvenience: entry.travelConvenience,
-        verificationNote: 'Distances verified via Google/OSM geocoding; costs & timings are AI estimates.',
+        estimatedTravelTime: toStr(entry.estimatedTravelTime, 'Varies by transit mode (estimated)'),
+        accommodationOptions: toStr(entry.accommodationOptions, 'Budget hotels, homestays, and mid-range stays'),
+        majorAttractions: attractions.length > 0 ? attractions : [`${destName} highlights`],
+        localTransport: toStr(entry.localTransport, 'Local cabs and public transit'),
+        seasonalSuitability: toStr(entry.seasonalSuitability, `Check ${input.month} weather conditions`),
+        travelConvenience: toStr(entry.travelConvenience, `Accessible from ${input.origin}`),
+        verificationNote: 'Distances verified via OpenStreetMap geocoding; costs & timings are AI estimates.',
       };
     })
   );
@@ -170,7 +187,10 @@ export async function runDestinationComparisonAgent(input: DestinationComparison
       budgetInr: input.budgetInr,
       sourceAttribution: 'Groq AI Destination Comparison Agent + Verified Coordinates',
       entries,
-      comparisonTakeaway: res.data.comparisonTakeaway,
+      comparisonTakeaway: toStr(
+        res.data.comparisonTakeaway,
+        `Side-by-side comparison for ${entries.length} destinations from ${input.origin}.`
+      ),
       generatedAt: new Date().toISOString(),
     },
     cached: res.cached,

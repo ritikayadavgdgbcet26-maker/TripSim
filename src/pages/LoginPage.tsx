@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import {
-  isFirebaseConfigured,
+  isSupabaseConfigured,
   loginWithUsernamePassword,
   registerWithUsernamePassword,
   type AuthUser,
-} from '../lib/firebase';
+} from '../lib/supabase';
 
 interface LoginPageProps {
   onBackToExplore: () => void;
@@ -13,34 +13,37 @@ interface LoginPageProps {
 
 type AuthMode = 'login' | 'register';
 
-function mapFirebaseAuthError(err: unknown): string {
-  const code = (err as { code?: string })?.code ?? '';
-  if (code === 'auth/configuration-not-found' || code === 'auth/operation-not-allowed') {
-    return 'Firebase Email/Password Authentication is not enabled yet in your Firebase Console (project: ritika-aa400). Open Firebase Console → Authentication → Get Started → Sign-in method → enable Email/Password.';
-  }
-  if (code === 'auth/email-already-in-use') {
-    return 'This username is already taken. Please sign in or pick a different username.';
-  }
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found'
-  ) {
+function mapSupabaseAuthError(err: unknown): string {
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof (err as { message?: unknown })?.message === 'string'
+      ? String((err as { message: string }).message)
+      : 'Authentication failed. Please try again.';
+  const lower = rawMsg.toLowerCase();
+
+  if (lower.includes('invalid login credentials')) {
     return 'Incorrect username or password. Please check your credentials and try again.';
   }
-  if (code === 'auth/weak-password') {
-    return 'Password is too weak. Please use at least 6 characters.';
+  if (lower.includes('user already registered') || lower.includes('already been registered')) {
+    return 'This username is already taken. Please sign in or pick a different username.';
   }
-  if (code === 'auth/invalid-email') {
-    return 'Please enter a valid username (letters, numbers, ".", "_", "-") or email address.';
+  if (lower.includes('email not confirmed')) {
+    return 'Your Supabase project requires email confirmation. Go to Supabase Dashboard → Authentication → Providers → Email → turn OFF "Confirm email" and Save, then sign in.';
   }
-  if (code === 'auth/too-many-requests') {
+  if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) {
+    return 'New account sign-ups are disabled in Supabase. Enable Email signups under Authentication → Providers → Email.';
+  }
+  if (lower.includes('password should be at least')) {
+    return 'Password is too short. Please use at least 6 characters.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts. Please wait a minute and try again.';
   }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while reaching Firebase Authentication. Please check your connection and retry.';
+  if (lower.includes('failed to fetch') || lower.includes('network')) {
+    return 'Network error while reaching Supabase. Verify VITE_SUPABASE_URL and your internet connection.';
   }
-  return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+  return rawMsg;
 }
 
 export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
@@ -89,7 +92,7 @@ export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
           : await loginWithUsernamePassword(username, password);
       onLoginSuccess(user);
     } catch (err) {
-      setError(mapFirebaseAuthError(err));
+      setError(mapSupabaseAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -139,7 +142,7 @@ export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
             <p className="text-sm text-light-on-surface-variant">
               {mode === 'login'
                 ? 'Sign in with your username and password to manage your saved trips.'
-                : 'Create a username and password to save simulated itineraries in Firebase.'}
+                : 'Create a username and password to store your simulated itineraries in Supabase.'}
             </p>
           </div>
 
@@ -176,12 +179,13 @@ export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
             </button>
           </div>
 
-          {!isFirebaseConfigured && (
+          {!isSupabaseConfigured && (
             <div
               role="alert"
               className="rounded-xl bg-light-error-container text-light-on-error-container px-4 py-3 text-xs sm:text-sm font-medium"
             >
-              Firebase configuration environment variables (<code className="font-mono">VITE_FIREBASE_*</code>) are not configured yet. Add them in environment variables / Settings &gt; Secrets.
+              Supabase environment variables (<code className="font-mono">VITE_SUPABASE_URL</code> and{' '}
+              <code className="font-mono">VITE_SUPABASE_ANON_KEY</code>) are not configured yet. Add them in Vercel / Settings &gt; Secrets and redeploy.
             </div>
           )}
 
@@ -273,7 +277,7 @@ export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
 
             <button
               type="submit"
-              disabled={submitting || !isFirebaseConfigured}
+              disabled={submitting || !isSupabaseConfigured}
               className="mt-1 w-full inline-flex items-center justify-center gap-2 px-6 py-3 rounded-lg bg-light-primary text-light-on-primary text-sm font-semibold hover:bg-light-primary-container transition-colors shadow-sm disabled:opacity-60"
             >
               <span className="material-symbols-outlined text-lg" aria-hidden="true">

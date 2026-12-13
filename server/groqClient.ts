@@ -305,7 +305,7 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
         {
           model: DEFAULT_MODEL,
           temperature: 0.35,
-          max_tokens: 8192,
+          max_tokens: 16384,
           ...(DEFAULT_MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' as const } : {}),
           response_format: { type: 'json_object' },
           messages: [
@@ -322,9 +322,11 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
         { signal: controller.signal }
       );
 
-      const rawText = (response.choices?.[0]?.message?.content ?? '').trim();
+      const choice = response.choices?.[0];
+      const rawText = (choice?.message?.content ?? '').trim();
       if (!rawText) {
-        throw new Error(`${agentLabel} returned an empty response.`);
+        const reason = choice?.finish_reason ? ` (finish_reason: ${choice.finish_reason})` : '';
+        throw new Error(`${agentLabel} returned an empty response${reason}.`);
       }
 
       const parsed = parseAgentJson(rawText);
@@ -344,13 +346,14 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
           : err;
       const msg = extractErrorText(lastError).toLowerCase();
       const status = (err as { status?: unknown })?.status;
-      // Retry once on transient network/503/JSON generation hiccup, but never double-burn 429 quota
+      // Retry once on transient network/503/empty/JSON generation hiccup, but never double-burn 429 quota
       const isTransient =
         status === 503 ||
         status === 502 ||
         msg.includes('503') ||
         msg.includes('econnreset') ||
         msg.includes('etimedout') ||
+        msg.includes('empty response') ||
         msg.includes('malformed json') ||
         msg.includes('json_validate_failed');
       if (attempt === 0 && isTransient) {

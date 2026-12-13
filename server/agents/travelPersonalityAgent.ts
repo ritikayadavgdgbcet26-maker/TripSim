@@ -102,9 +102,42 @@ export async function runTravelPersonalityAgent(input: TravelPersonalityInput) {
     bypassCache: Boolean(input.bypassCache),
   });
 
+  const raw = res.data as Partial<{
+    personaTitle: unknown;
+    profileSummary: unknown;
+    dominantThemes: unknown;
+    idealTripPacing: unknown;
+    rankingPriorities: unknown;
+    whatToAvoid: unknown;
+  }>;
+
+  const toStr = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim() : fallback;
+  const toStrArr = (v: unknown, fallback: string[]) => {
+    const arr = Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+      : [];
+    return arr.length > 0 ? arr : fallback;
+  };
+
   return {
     data: {
-      ...res.data,
+      personaTitle: toStr(raw.personaTitle, `${safeTraits[0]} Explorer`),
+      profileSummary: toStr(
+        raw.profileSummary,
+        `Tailored ${input.days}-day itinerary preferences focused on ${safeTraits.join(', ')}.`
+      ),
+      dominantThemes: toStrArr(raw.dominantThemes, safeTraits.slice(0, 3)),
+      idealTripPacing: toStr(raw.idealTripPacing, 'Balanced pace'),
+      rankingPriorities: toStrArr(raw.rankingPriorities, [
+        `Strong alignment with ${safeTraits.slice(0, 2).join(' and ')}`,
+        'Realistic total trip budget in INR',
+        'Smooth transit connectivity for the chosen duration',
+      ]),
+      whatToAvoid: toStr(
+        raw.whatToAvoid,
+        'Overpacked multi-stop transit routes that eat into rest and exploration time.'
+      ),
       selectedTraits: safeTraits,
       sourceLabel: 'Groq AI Travel Personality Agent',
       generatedAt: new Date().toISOString(),

@@ -475,36 +475,66 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
   });
 
   // Ground every destination with real verified geocoding distance from origin
-  const originGeo = await geocodePlaceReal(input.origin);
+  const originGeoPromise = geocodePlaceReal(input.origin);
+  const rawDestinations = Array.isArray(res.data.destinations) ? res.data.destinations.slice(0, 6) : [];
+
+  const toStr = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim() : fallback;
+  const toStrArr = (v: unknown, fallback: string[] = []) => {
+    const arr = Array.isArray(v)
+      ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+      : [];
+    return arr.length > 0 ? arr : fallback;
+  };
+
   const enriched = await Promise.all(
-    (res.data.destinations ?? []).slice(0, 6).map(async (item, idx) => {
-      const destGeo = await geocodePlaceReal(`${item.name}, ${item.regionOrCountry}`);
+    rawDestinations.map(async (rawItem, idx) => {
+      const item = (rawItem ?? {}) as Record<string, unknown>;
+      const destName = toStr(item.name, `Destination ${idx + 1}`);
+      const regionOrCountry = toStr(item.regionOrCountry, 'India');
+      const [originGeo, destGeo] = await Promise.all([
+        originGeoPromise,
+        geocodePlaceReal(`${destName}, ${regionOrCountry}`),
+      ]);
       const distKm =
         originGeo.lat !== null && originGeo.lng !== null && destGeo.lat !== null && destGeo.lng !== null
           ? haversineKm(originGeo.lat, originGeo.lng, destGeo.lat, destGeo.lng)
           : null;
 
+      const rawBudgetRange = toStr(
+        item.estimatedBudgetRangeInr,
+        `₹${Math.round(input.budgetInr * 0.85).toLocaleString('en-IN')} – ₹${Math.round(
+          input.budgetInr * 1.1
+        ).toLocaleString('en-IN')} (estimated)`
+      );
+      const rawMidpoint = Number(item.estimatedBudgetMidpointInr);
       const parsedMid =
-        typeof item.estimatedBudgetMidpointInr === 'number' && item.estimatedBudgetMidpointInr > 0
-          ? Math.round(item.estimatedBudgetMidpointInr)
-          : extractMidpointInrServer(item.estimatedBudgetRangeInr, input.budgetInr);
+        Number.isFinite(rawMidpoint) && rawMidpoint > 0
+          ? Math.round(rawMidpoint)
+          : extractMidpointInrServer(rawBudgetRange, input.budgetInr);
 
       const within = parsedMid <= input.budgetInr * 1.05;
       const diff = parsedMid - input.budgetInr;
+      const rawScope = toStr(item.scope, input.scope === 'International' ? 'International' : 'Domestic');
+      const matchedThemes = toStrArr(item.matchedThemes, input.selectedTraits.slice(0, 3));
+      const recDaysRaw = Number(item.recommendedDays);
+      const recDays = Number.isFinite(recDaysRaw) && recDaysRaw >= 1 ? Math.round(recDaysRaw) : input.days;
 
       return {
         id: `ai-dest-${idx}`,
-        name: item.name,
-        regionOrCountry: item.regionOrCountry,
-        scope:
-          item.scope.toLowerCase().includes('international')
-            ? ('International' as const)
-            : ('Domestic' as const),
-        imageKey: inferImageKey(item.name, item.matchedThemes || []),
-        shortDescription: item.shortDescription,
-        estimatedBudgetRangeInr: item.estimatedBudgetRangeInr.includes('estimated')
-          ? item.estimatedBudgetRangeInr
-          : `${item.estimatedBudgetRangeInr} (estimated)`,
+        name: destName,
+        regionOrCountry,
+        scope: rawScope.toLowerCase().includes('international')
+          ? ('International' as const)
+          : ('Domestic' as const),
+        imageKey: inferImageKey(destName, matchedThemes),
+        shortDescription: toStr(
+          item.shortDescription,
+          `Curated ${recDays}-day travel option matching your preferences.`
+        ),
+        estimatedBudgetRangeInr: rawBudgetRange.toLowerCase().includes('estimated')
+          ? rawBudgetRange
+          : `${rawBudgetRange} (estimated)`,
         estimatedBudgetMidpointInr: parsedMid,
         withinStatedBudget: within,
         budgetDifferenceNote: within
@@ -512,19 +542,24 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
             ? `Fits within ₹${input.budgetInr.toLocaleString('en-IN')} budget (est. ~₹${Math.abs(diff).toLocaleString('en-IN')} buffer)`
             : `Near budget ceiling (+~₹${diff.toLocaleString('en-IN')} variance)`
           : `Exceeds stated budget by ~₹${diff.toLocaleString('en-IN')} (estimated)`,
-        suitableDurationLabel: item.suitableDurationLabel,
-        recommendedDays: Math.max(1, Math.round(item.recommendedDays || input.days)),
-        bestTravelMonths: item.bestTravelMonths,
+        suitableDurationLabel: toStr(item.suitableDurationLabel, `${recDays} days`),
+        recommendedDays: Math.max(1, recDays),
+        bestTravelMonths: toStr(item.bestTravelMonths, input.month),
         distanceFromOriginKm: distKm,
         distanceVerificationLabel:
           distKm !== null
             ? `${distKm.toLocaleString('en-IN')} km straight-line (verified coords)`
             : 'Distance unverified (geocode unavailable)',
-        estimatedTravelTime: item.estimatedTravelTime,
-        personalityMatchReasons: item.personalityMatchReasons ?? [],
-        matchedThemes: item.matchedThemes ?? [],
-        seasonalFitNote: item.seasonalFitNote,
-        highlights: item.highlights ?? [],
+        estimatedTravelTime: toStr(item.estimatedTravelTime, 'Varies by transit mode (estimated)'),
+        personalityMatchReasons: toStrArr(item.personalityMatchReasons, [
+          `Aligned with your selected trip preferences for ${input.month}.`,
+        ]),
+        matchedThemes,
+        seasonalFitNote: toStr(
+          item.seasonalFitNote,
+          `Recommended to review ${input.month} local weather before booking.`
+        ),
+        highlights: toStrArr(item.highlights, [`Explore ${destName} highlights`]),
         verificationStatus: 'AI Estimate + Verified Geocode Distance',
       };
     })
@@ -544,7 +579,12 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
       mode: 'groq_ai' as const,
       sourceAttribution: 'Groq AI Discovery Agent + Verified OSM Coordinates',
       destinations: enriched,
-      budgetGuidanceNote: res.data.budgetGuidanceNote,
+      budgetGuidanceNote: toStr(
+        res.data.budgetGuidanceNote,
+        `Showing ${enriched.length} recommendations compared against ₹${input.budgetInr.toLocaleString('en-IN')} for ${input.travelers} ${
+          input.travelers === 1 ? 'traveller' : 'travellers'
+        } over ${input.days} days.`
+      ),
       generatedAt: new Date().toISOString(),
     },
     cached: res.cached,

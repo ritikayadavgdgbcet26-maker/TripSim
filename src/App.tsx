@@ -2,16 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell, type AppRoute } from './components/AppShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { KASHMIR_TRIP } from './data/presets';
-import { extractApiErrorMessage } from './lib/apiConfig';
+import { apiUrl, extractApiErrorMessage } from './lib/apiConfig';
 import {
   deleteUserTrip,
   listUserTrips,
-  saveTripToFirestore,
+  saveTripToSupabase,
   seedSampleTripsForUser,
   signOutUser,
   subscribeToAuthChanges,
   type AuthUser,
-} from './lib/firebase';
+} from './lib/supabase';
 import { DiscoverDestinationsPage } from './pages/DiscoverDestinationsPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
@@ -242,7 +242,7 @@ function TripSimApp() {
       const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
       try {
-        const res = await fetch(`/api/simulate/${agent}`, {
+        const res = await fetch(apiUrl(`/api/simulate/${agent}`), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -458,7 +458,7 @@ function TripSimApp() {
     const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
     try {
-      const res = await fetch(`/api/simulate/transport/${subagent}`, {
+      const res = await fetch(apiUrl(`/api/simulate/transport/${subagent}`), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -524,7 +524,7 @@ function TripSimApp() {
     const timeoutId = window.setTimeout(() => controller.abort(), 50000);
 
     try {
-      const res = await fetch('/api/simulate/itinerary/day', {
+      const res = await fetch(apiUrl('/api/simulate/itinerary/day'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -588,7 +588,7 @@ function TripSimApp() {
 
     setIsSavingTrip(true);
     try {
-      const tripId = await saveTripToFirestore(user.id, trip);
+      const tripId = await saveTripToSupabase(user.id, trip);
       const savedCopy: TripPlan = { ...trip, id: tripId, isCurated: false };
       setActiveTrip(savedCopy);
       setSavedTripIds((prev) => new Set(prev).add(tripId));
@@ -608,7 +608,7 @@ function TripSimApp() {
       return;
     }
 
-    const tripId = await saveTripToFirestore(user.id, trip);
+    const tripId = await saveTripToSupabase(user.id, trip);
     setSavedTripIds((prev) => new Set(prev).add(tripId));
     await refreshUserTrips(user.id);
   }
@@ -622,7 +622,7 @@ function TripSimApp() {
           !pendingSaveTrip.simulationData.transport &&
           !pendingSaveTrip.simulationData.stay &&
           !pendingSaveTrip.simulationData.itinerary;
-        const tripId = await saveTripToFirestore(loggedInUser.id, pendingSaveTrip);
+        const tripId = await saveTripToSupabase(loggedInUser.id, pendingSaveTrip);
         const saved: TripPlan = { ...pendingSaveTrip, id: tripId, isCurated: false };
         setSavedTripIds((prev) => new Set(prev).add(tripId));
         setPendingSaveTrip(null);
@@ -646,7 +646,7 @@ function TripSimApp() {
 
   async function handleDeleteTrip(tripId: string) {
     if (!user) return;
-    await deleteUserTrip(tripId);
+    await deleteUserTrip(tripId, user.id);
     setSavedTrips((prev) => prev.filter((t) => t.id !== tripId));
     setSavedTripIds((prev) => {
       const next = new Set(prev);

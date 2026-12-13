@@ -110,6 +110,7 @@ export function DiscoverDestinationsPage({
 
   // Saving status feedback
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [saveCardError, setSaveCardError] = useState<string | null>(null);
   const [savedLocalIds, setSavedLocalIds] = useState<Set<string>>(new Set());
 
   function toggleTrait(trait: TravelPersonalityTrait) {
@@ -127,22 +128,7 @@ export function DiscoverDestinationsPage({
     setCompareHint(null);
 
     try {
-      let profile: TravelPersonalityProfile | null = null;
-      if (!options?.useReferenceCatalog) {
-        profile = await fetchTravelPersonality({
-          selectedTraits,
-          searchQuery: searchQuery.trim() || undefined,
-          days,
-          travelers,
-          scope,
-          forceRefresh: options?.forceRefresh,
-        });
-        setPersonalityProfile(profile);
-      } else {
-        setPersonalityProfile(null);
-      }
-
-      const recs = await fetchDestinationRecommendations({
+      const commonRecParams = {
         origin: origin.trim() || 'Bengaluru',
         budgetInr: Math.max(5000, budgetInr),
         days,
@@ -151,12 +137,43 @@ export function DiscoverDestinationsPage({
         scope,
         selectedTraits,
         searchQuery: searchQuery.trim() || undefined,
-        rankingPriorities: profile?.rankingPriorities,
         useReferenceCatalog: Boolean(options?.useReferenceCatalog),
         forceRefresh: options?.forceRefresh,
-      });
+      };
 
-      setDiscoveryResult(recs);
+      if (options?.useReferenceCatalog) {
+        setPersonalityProfile(null);
+        const recs = await fetchDestinationRecommendations(commonRecParams);
+        setDiscoveryResult(recs);
+        return;
+      }
+
+      const [personalityOutcome, recsOutcome] = await Promise.allSettled([
+        fetchTravelPersonality({
+          selectedTraits,
+          searchQuery: searchQuery.trim() || undefined,
+          days,
+          travelers,
+          scope,
+          forceRefresh: options?.forceRefresh,
+        }),
+        fetchDestinationRecommendations(commonRecParams),
+      ]);
+
+      if (personalityOutcome.status === 'fulfilled') {
+        setPersonalityProfile(personalityOutcome.value);
+      } else {
+        setPersonalityProfile(null);
+      }
+
+      if (recsOutcome.status === 'fulfilled') {
+        setDiscoveryResult(recsOutcome.value);
+      } else {
+        const reason = recsOutcome.reason;
+        throw reason instanceof Error
+          ? reason
+          : new Error('Unable to discover matching destinations.');
+      }
     } catch (err) {
       setDiscoverError(
         err instanceof Error ? err.message : 'Unable to discover matching destinations.'
@@ -251,6 +268,7 @@ export function DiscoverDestinationsPage({
 
   async function handleSaveCard(card: DiscoveredDestinationCard) {
     setSavingId(card.id);
+    setSaveCardError(null);
     try {
       const trip = buildTripPlanFromDiscoveredDestination(card, {
         origin: origin.trim() || 'Bengaluru',
@@ -262,6 +280,8 @@ export function DiscoverDestinationsPage({
       });
       await onSaveDiscoveredTrip(trip);
       setSavedLocalIds((prev) => new Set(prev).add(card.id));
+    } catch (err) {
+      setSaveCardError(err instanceof Error ? err.message : 'Unable to save destination.');
     } finally {
       setSavingId(null);
     }
@@ -683,6 +703,14 @@ export function DiscoverDestinationsPage({
       {/* Recommended Destination Cards Grid */}
       {discoveryResult && !discoverLoading && (
         <section aria-labelledby="recommended-dests-heading" className="flex flex-col gap-4">
+          {saveCardError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-light-error-container text-light-on-error-container px-4 py-3 text-xs sm:text-sm font-medium"
+            >
+              {saveCardError}
+            </div>
+          )}
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
               <h2

@@ -112,27 +112,43 @@ export async function runAlternativeDestinationAgent(input: AlternativeDestinati
     bypassCache: Boolean(input.bypassCache),
   });
 
-  const originGeo = await geocodePlaceReal(input.origin);
+  const originGeoPromise = geocodePlaceReal(input.origin);
+  const toStr = (v: unknown, fallback: string) =>
+    typeof v === 'string' && v.trim() ? v.trim() : fallback;
+
   const items = await Promise.all(
-    (res.data.alternatives ?? []).slice(0, 3).map(async (alt, idx) => {
-      const altGeo = await geocodePlaceReal(`${alt.name}, ${alt.regionOrCountry}`);
+    (Array.isArray(res.data.alternatives) ? res.data.alternatives : []).slice(0, 3).map(async (rawAlt, idx) => {
+      const alt = (rawAlt ?? {}) as Record<string, unknown>;
+      const altName = toStr(alt.name, `Alternative ${idx + 1}`);
+      const regionOrCountry = toStr(alt.regionOrCountry, 'India');
+      const [originGeo, altGeo] = await Promise.all([
+        originGeoPromise,
+        geocodePlaceReal(`${altName}, ${regionOrCountry}`),
+      ]);
       const distKm =
         originGeo.lat !== null && originGeo.lng !== null && altGeo.lat !== null && altGeo.lng !== null
           ? haversineKm(originGeo.lat, originGeo.lng, altGeo.lat, altGeo.lng)
           : null;
 
+      const rawCost = toStr(alt.estimatedTotalCostInr, 'Varies (estimated)');
+      const whySimilar = toStr(alt.whySimilar, `Offers a comparable travel mood to ${input.destination}.`);
+      const themesHint = toStr(alt.themesHint, whySimilar);
+
       return {
         id: `alt-${idx}`,
-        name: alt.name,
-        regionOrCountry: alt.regionOrCountry,
-        imageKey: inferAltImageKey(alt.name, alt.themesHint || alt.whySimilar),
-        whySimilar: alt.whySimilar,
-        costDifferenceLabel: alt.costDifferenceLabel,
-        estimatedTotalCostInr: alt.estimatedTotalCostInr.includes('estimated')
-          ? alt.estimatedTotalCostInr
-          : `${alt.estimatedTotalCostInr} (estimated)`,
-        travelConvenience: alt.travelConvenience,
-        experienceDifferences: alt.experienceDifferences,
+        name: altName,
+        regionOrCountry,
+        imageKey: inferAltImageKey(altName, themesHint),
+        whySimilar,
+        costDifferenceLabel: toStr(alt.costDifferenceLabel, 'Comparable INR budget (estimated)'),
+        estimatedTotalCostInr: rawCost.toLowerCase().includes('estimated')
+          ? rawCost
+          : `${rawCost} (estimated)`,
+        travelConvenience: toStr(alt.travelConvenience, `Accessible from ${input.origin}.`),
+        experienceDifferences: toStr(
+          alt.experienceDifferences,
+          'Distinct local landscape, pacing, and cultural character.'
+        ),
         verifiedDistanceFromOriginKm: distKm,
         distanceVerificationLabel:
           distKm !== null

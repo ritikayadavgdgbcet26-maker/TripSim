@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { DestinationImage } from '../components/DestinationImage';
 import { CURATED_SAVED_TRIPS } from '../data/presets';
-import type { AuthUser } from '../lib/firebase';
+import type { AuthUser } from '../lib/supabase';
 import { formatInr, type BudgetTier, type TripPlan } from '../types/trip';
 
 interface MyTripsPageProps {
@@ -78,7 +78,7 @@ export function MyTripsPage({
               </span>
             </span>
             <p className="text-sm text-light-on-surface-variant">
-              Sign in or create an account to save custom AI simulations and sync your trips with Firebase.
+              Sign in or create an account to save custom AI simulations and sync your trips with Supabase.
             </p>
           </div>
           <button

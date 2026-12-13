@@ -1,4 +1,4 @@
-import { extractApiErrorMessage } from './apiConfig';
+import { apiUrl, extractApiErrorMessage } from './apiConfig';
 import {
   resolveImageKey,
   type AlternativeDestinationsResult,
@@ -37,7 +37,7 @@ async function postDiscoverApi<T>(
   const timeoutId = window.setTimeout(() => controller.abort(), 55000);
 
   try {
-    const res = await fetch(endpoint, {
+    const res = await fetch(apiUrl(endpoint), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

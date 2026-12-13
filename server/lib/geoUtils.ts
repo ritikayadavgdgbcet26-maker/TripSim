@@ -98,13 +98,17 @@ export async function geocodePlaceReal(query: string): Promise<CachedGeocodeResu
     const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=1&q=${encodeURIComponent(
       normalized
     )}`;
-    const resp = await fetchJsonWithTimeout(nominatimUrl, {
-      method: 'GET',
-      headers: {
-        'User-Agent': 'TripSim-Travel-Simulator/1.0 (https://tripsim.app)',
-        Accept: 'application/json',
+    const resp = await fetchJsonWithTimeout(
+      nominatimUrl,
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'TripSim-Travel-Simulator/1.0 (https://tripsim.app)',
+          Accept: 'application/json',
+        },
       },
-    });
+      3500
+    );
     if (resp.ok && Array.isArray(resp.data) && resp.data.length > 0) {
       const top = resp.data[0] as {
         lat?: string;

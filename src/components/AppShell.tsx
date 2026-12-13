@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { AuthUser } from '../lib/firebase';
+import type { AuthUser } from '../lib/supabase';
 
 export type AppRoute = 'explore' | 'discover' | 'plan' | 'results' | 'my-trips' | 'login';
 

@@ -1,30 +1,4 @@
-import { initializeApp, type FirebaseApp } from 'firebase/app';
-import {
-  createUserWithEmailAndPassword,
-  getAuth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  updateProfile,
-  type Auth,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocFromServer,
-  getDocs,
-  getFirestore,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  where,
-  writeBatch,
-  type Firestore,
-  type Timestamp,
-} from 'firebase/firestore';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { CURATED_SAVED_TRIPS } from '../data/presets';
 import { clampString, type TripPlan, type TripSimulationData } from '../types/trip';
 
@@ -36,27 +10,33 @@ export interface AuthUser {
   createdAtMs: number;
 }
 
-const firebaseConfig = {
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim() || '',
-  authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() || '',
-  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim() || '',
-  storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() || '',
-  messagingSenderId:
-    (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() || '',
-  appId: (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim() || '',
-};
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
-export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+export const isSupabaseConfigured = Boolean(
+  supabaseUrl &&
+    supabaseAnonKey &&
+    !supabaseUrl.includes('YOUR_SUPABASE') &&
+    !supabaseAnonKey.includes('YOUR_SUPABASE')
 );
 
-const app: FirebaseApp | null = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
-export const db: Firestore | null = app ? getFirestore(app) : null;
-export const auth: Auth | null = app ? getAuth(app) : null;
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+      },
+    })
+  : null;
 
 const USERNAME_DOMAIN = '@users.tripsim.app';
 
-function toInternalAuthEmail(usernameOrEmail: string): { email: string; cleanUsername: string } {
+function toInternalAuthEmail(usernameOrEmail: string): {
+  email: string;
+  cleanUsername: string;
+  isRawEmail: boolean;
+} {
   const raw = usernameOrEmail.trim();
   if (!raw) {
     throw new Error('Please enter a username.');
@@ -70,6 +50,7 @@ function toInternalAuthEmail(usernameOrEmail: string): { email: string; cleanUse
     return {
       email,
       cleanUsername: email.split('@')[0],
+      isRawEmail: true,
     };
   }
 
@@ -83,94 +64,78 @@ function toInternalAuthEmail(usernameOrEmail: string): { email: string; cleanUse
   return {
     email: `${normalized}${USERNAME_DOMAIN}`,
     cleanUsername: normalized,
+    isRawEmail: false,
   };
 }
 
 export function toAuthUser(user: User): AuthUser {
   const rawEmail = user.email ?? null;
   const isSynthetic = Boolean(rawEmail && rawEmail.endsWith(USERNAME_DOMAIN));
-  const fallbackUsername = rawEmail ? rawEmail.split('@')[0] : user.uid.slice(0, 8);
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const metaUsername =
+    typeof meta.username === 'string' && meta.username.trim() ? meta.username.trim() : null;
+  const metaDisplayName =
+    typeof meta.display_name === 'string' && meta.display_name.trim()
+      ? meta.display_name.trim()
+      : null;
+
+  const fallbackUsername =
+    metaUsername || (rawEmail ? rawEmail.split('@')[0] : user.id.slice(0, 8));
+
   return {
-    id: user.uid,
+    id: user.id,
     username: fallbackUsername,
-    displayName: user.displayName?.trim() || fallbackUsername,
+    displayName: metaDisplayName || fallbackUsername,
     email: isSynthetic ? null : rawEmail,
-    createdAtMs: user.metadata.creationTime ? Date.parse(user.metadata.creationTime) || Date.now() : Date.now(),
+    createdAtMs: user.created_at ? Date.parse(user.created_at) || Date.now() : Date.now(),
   };
 }
 
-export enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
-}
-
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
-export function handleFirestoreError(
-  error: unknown,
-  operationType: OperationType,
-  path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth?.currentUser?.uid,
-      email: auth?.currentUser?.email,
-      emailVerified: auth?.currentUser?.emailVerified,
-      isAnonymous: auth?.currentUser?.isAnonymous,
-      tenantId: auth?.currentUser?.tenantId,
-      providerInfo:
-        auth?.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-async function testConnection() {
-  if (!db) return;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+function formatSupabaseDbError(error: { code?: string; message?: string; details?: string } | null): Error {
+  if (!error) return new Error('Supabase database operation failed.');
+  const msg = (error.message || '').toLowerCase();
+  if (
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    msg.includes('relation "public.trips" does not exist')
+  ) {
+    return new Error(
+      'Supabase "trips" table is not created yet. Run the SQL script (supabase/schema.sql) in your Supabase Dashboard → SQL Editor first.'
+    );
   }
+  if (error.code === '42501' || msg.includes('row-level security')) {
+    return new Error(
+      'Permission denied by Supabase Row Level Security. Sign in again and verify the RLS policies from supabase/schema.sql are applied.'
+    );
+  }
+  return new Error(error.message || 'Supabase database operation failed.');
 }
-void testConnection();
 
 export function subscribeToAuthChanges(callback: (user: AuthUser | null) => void): () => void {
-  if (!auth) {
+  if (!supabase) {
     callback(null);
     return () => {};
   }
-  return onAuthStateChanged(auth, (fbUser) => {
-    callback(fbUser ? toAuthUser(fbUser) : null);
+
+  let active = true;
+
+  void supabase.auth.getSession().then(({ data }) => {
+    if (!active) return;
+    callback(data.session?.user ? toAuthUser(data.session.user) : null);
   });
+
+  const {
+    data: { subscription },
+  } = supabase.auth.onAuthStateChange((_event, session) => {
+    if (!active) return;
+    callback(session?.user ? toAuthUser(session.user) : null);
+  });
+
+  return () => {
+    active = false;
+    subscription.unsubscribe();
+  };
 }
 
 export async function registerWithUsernamePassword(
@@ -178,24 +143,47 @@ export async function registerWithUsernamePassword(
   password: string,
   displayName?: string
 ): Promise<AuthUser> {
-  if (!auth) {
+  if (!supabase) {
     throw new Error(
-      'Firebase is not configured. Add VITE_FIREBASE_* environment variables and rebuild.'
+      'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in environment variables / Settings > Secrets.'
     );
   }
   if (!password || password.length < 6) {
     throw new Error('Password must be at least 6 characters.');
   }
-  const { email, cleanUsername } = toInternalAuthEmail(usernameOrEmail);
-  const cred = await createUserWithEmailAndPassword(auth, email, password);
+
+  const { email, cleanUsername, isRawEmail } = toInternalAuthEmail(usernameOrEmail);
   const finalDisplayName = displayName?.trim() || cleanUsername;
-  try {
-    await updateProfile(cred.user, { displayName: finalDisplayName });
-  } catch {
-    // Profile name update failure should not block account creation
+
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: {
+      data: {
+        username: cleanUsername,
+        display_name: finalDisplayName,
+      },
+    },
+  });
+
+  if (error) {
+    throw error;
   }
+
+  if (!data.user) {
+    throw new Error('Could not create user account in Supabase. Please try again.');
+  }
+
+  if (!data.session) {
+    throw new Error(
+      isRawEmail
+        ? 'Account created! Please confirm your email address (or disable "Confirm email" under Supabase Dashboard → Authentication → Providers → Email) and then sign in.'
+        : 'Account created, but Supabase Email Confirmation is turned ON. Open Supabase Dashboard → Authentication → Providers → Email → turn OFF "Confirm email" and Save, then sign in with your username.'
+    );
+  }
+
   return {
-    ...toAuthUser(cred.user),
+    ...toAuthUser(data.user),
     username: cleanUsername,
     displayName: finalDisplayName,
   };
@@ -205,30 +193,34 @@ export async function loginWithUsernamePassword(
   usernameOrEmail: string,
   password: string
 ): Promise<AuthUser> {
-  if (!auth) {
+  if (!supabase) {
     throw new Error(
-      'Firebase is not configured. Add VITE_FIREBASE_* environment variables and rebuild.'
+      'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in environment variables / Settings > Secrets.'
     );
   }
   if (!password) {
     throw new Error('Please enter your password.');
   }
+
   const { email } = toInternalAuthEmail(usernameOrEmail);
-  const cred = await signInWithEmailAndPassword(auth, email, password);
-  return toAuthUser(cred.user);
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (error) {
+    throw error;
+  }
+  if (!data.user) {
+    throw new Error('Unable to sign in. Please verify your username and password.');
+  }
+
+  return toAuthUser(data.user);
 }
 
 export async function signOutUser(): Promise<void> {
-  if (!auth) return;
-  await signOut(auth);
-}
-
-function makeSafeTripId(): string {
-  const raw =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `trip_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  return raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  if (!supabase) return;
+  await supabase.auth.signOut();
 }
 
 function sanitizeSimulationData(sim: TripSimulationData): TripSimulationData {
@@ -466,123 +458,137 @@ function sanitizeSimulationData(sim: TripSimulationData): TripSimulationData {
   };
 }
 
-function buildValidatedTripPayload(uid: string, plan: TripPlan) {
+function buildValidatedTripRow(uid: string, plan: TripPlan) {
   const safeDays = Math.min(30, Math.max(1, Math.round(plan.days || 1)));
   const safeTravelers = Math.min(20, Math.max(1, Math.round(plan.travelers || 1)));
   const safeTotal = Math.min(100000000, Math.max(0, Math.round(plan.estimatedTotalInr || 0)));
 
   return {
-    ownerId: uid,
+    owner_id: uid,
     title: clampString(plan.title, 160, `${plan.origin} → ${plan.destination}`),
     origin: clampString(plan.origin, 100, 'Origin'),
     destination: clampString(plan.destination, 100, 'Destination'),
     month: clampString(plan.month, 30, 'May'),
-    ...(plan.startDate ? { startDate: clampString(plan.startDate, 20) } : {}),
-    ...(plan.endDate ? { endDate: clampString(plan.endDate, 20) } : {}),
+    start_date: plan.startDate ? clampString(plan.startDate, 20) : null,
+    end_date: plan.endDate ? clampString(plan.endDate, 20) : null,
     days: safeDays,
     travelers: safeTravelers,
-    ...(plan.travelerType ? { travelerType: plan.travelerType } : {}),
-    budgetTier: plan.budgetTier,
-    ...(typeof plan.totalBudgetInr === 'number' && plan.totalBudgetInr > 0
-      ? { totalBudgetInr: Math.min(100000000, Math.round(plan.totalBudgetInr)) }
-      : {}),
+    traveler_type: plan.travelerType || null,
+    budget_tier: plan.budgetTier,
+    total_budget_inr:
+      typeof plan.totalBudgetInr === 'number' && plan.totalBudgetInr > 0
+        ? Math.min(100000000, Math.round(plan.totalBudgetInr))
+        : null,
     diet: plan.diet,
     interests: (plan.interests ?? [])
       .filter((i) => typeof i === 'string' && i.trim().length > 0)
       .map((i) => clampString(i, 40))
       .slice(0, 10),
-    estimatedTotalInr: safeTotal,
-    estimatedTotalLabel: clampString(plan.estimatedTotalLabel, 100, 'Estimated budget'),
-    summaryText: clampString(plan.summaryText, 300, `${safeDays} days in ${plan.destination}`),
-    imageKey: plan.imageKey,
-    simulationData: sanitizeSimulationData(plan.simulationData),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+    estimated_total_inr: safeTotal,
+    estimated_total_label: clampString(plan.estimatedTotalLabel, 100, 'Estimated budget'),
+    summary_text: clampString(plan.summaryText, 300, `${safeDays} days in ${plan.destination}`),
+    image_key: plan.imageKey || 'default',
+    simulation_data: sanitizeSimulationData(plan.simulationData),
+  };
+}
+
+function mapSupabaseRowToTripPlan(row: Record<string, unknown>): TripPlan {
+  const createdMs =
+    typeof row.created_at === 'string' ? Date.parse(row.created_at) || Date.now() : Date.now();
+  const updatedMs =
+    typeof row.updated_at === 'string' ? Date.parse(row.updated_at) || createdMs : createdMs;
+
+  return {
+    id: String(row.id ?? ''),
+    title: String(row.title ?? ''),
+    origin: String(row.origin ?? ''),
+    destination: String(row.destination ?? ''),
+    month: String(row.month ?? 'May'),
+    ...(typeof row.start_date === 'string' && row.start_date ? { startDate: row.start_date } : {}),
+    ...(typeof row.end_date === 'string' && row.end_date ? { endDate: row.end_date } : {}),
+    days: Number(row.days ?? 1),
+    travelers: Number(row.travelers ?? 1),
+    ...(typeof row.traveler_type === 'string' && row.traveler_type
+      ? { travelerType: row.traveler_type as TripPlan['travelerType'] }
+      : {}),
+    budgetTier: (row.budget_tier as TripPlan['budgetTier']) ?? 'Mid-range',
+    ...(typeof row.total_budget_inr === 'number' ? { totalBudgetInr: row.total_budget_inr } : {}),
+    diet: (row.diet as TripPlan['diet']) ?? 'Veg',
+    interests: Array.isArray(row.interests) ? (row.interests as string[]) : [],
+    estimatedTotalInr: Number(row.estimated_total_inr ?? 0),
+    estimatedTotalLabel: String(row.estimated_total_label ?? ''),
+    summaryText: String(row.summary_text ?? ''),
+    imageKey: (row.image_key as TripPlan['imageKey']) ?? 'default',
+    simulationData: ((row.simulation_data as TripSimulationData) ?? {
+      transport: null,
+      stay: null,
+      food: null,
+      places: null,
+      itinerary: null,
+      budget: null,
+    }),
+    isCurated: false,
+    createdAtMs: createdMs,
+    updatedAtMs: updatedMs,
   };
 }
 
 export async function listUserTrips(uid: string): Promise<TripPlan[]> {
-  if (!db) return [];
-  const path = 'trips';
-  try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
-    const snap = await getDocs(q);
-    const results = snap.docs.map((d) => {
-      const data = d.data() as Record<string, unknown>;
-      const createdTs = data.createdAt as Timestamp | undefined;
-      return {
-        id: d.id,
-        title: String(data.title ?? ''),
-        origin: String(data.origin ?? ''),
-        destination: String(data.destination ?? ''),
-        month: String(data.month ?? 'May'),
-        ...(typeof data.startDate === 'string' ? { startDate: data.startDate } : {}),
-        ...(typeof data.endDate === 'string' ? { endDate: data.endDate } : {}),
-        days: Number(data.days ?? 1),
-        travelers: Number(data.travelers ?? 1),
-        ...(typeof data.travelerType === 'string'
-          ? { travelerType: data.travelerType as TripPlan['travelerType'] }
-          : {}),
-        budgetTier: (data.budgetTier as TripPlan['budgetTier']) ?? 'Mid-range',
-        ...(typeof data.totalBudgetInr === 'number' ? { totalBudgetInr: data.totalBudgetInr } : {}),
-        diet: (data.diet as TripPlan['diet']) ?? 'Veg',
-        interests: Array.isArray(data.interests) ? (data.interests as string[]) : [],
-        estimatedTotalInr: Number(data.estimatedTotalInr ?? 0),
-        estimatedTotalLabel: String(data.estimatedTotalLabel ?? ''),
-        summaryText: String(data.summaryText ?? ''),
-        imageKey: (data.imageKey as TripPlan['imageKey']) ?? 'default',
-        simulationData: data.simulationData as TripSimulationData,
-        createdAtMs: createdTs?.toMillis?.() ?? Date.now(),
-      };
-    });
-    return results.sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('trips')
+    .select('*')
+    .eq('owner_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  if (error) {
+    throw formatSupabaseDbError(error);
   }
+  return (data ?? []).map((row) => mapSupabaseRowToTripPlan(row as Record<string, unknown>));
 }
 
-export async function saveTripToFirestore(uid: string, plan: TripPlan): Promise<string> {
-  if (!db) {
-    throw new Error('Firebase Firestore is not configured. Add VITE_FIREBASE_* variables in Settings > Secrets.');
+export async function saveTripToSupabase(uid: string, plan: TripPlan): Promise<string> {
+  if (!supabase) {
+    throw new Error(
+      'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Settings > Secrets / Vercel Environment Variables.'
+    );
   }
-  const tripId = makeSafeTripId();
-  const path = `trips/${tripId}`;
-  const payload = buildValidatedTripPayload(uid, plan);
-  try {
-    await setDoc(doc(db, 'trips', tripId), payload);
-    return tripId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+
+  const row = buildValidatedTripRow(uid, plan);
+  const { data, error } = await supabase
+    .from('trips')
+    .insert(row)
+    .select('id')
+    .single();
+
+  if (error || !data?.id) {
+    throw formatSupabaseDbError(error);
   }
+  return String(data.id);
 }
 
-export async function deleteUserTrip(tripId: string): Promise<void> {
-  if (!db) {
-    throw new Error('Firebase Firestore is not configured.');
+export async function deleteUserTrip(tripId: string, uid?: string): Promise<void> {
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
   }
-  const safeId = tripId.replace(/[^a-zA-Z0-9_-]/g, '');
-  const path = `trips/${safeId}`;
-  try {
-    await deleteDoc(doc(db, 'trips', safeId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+  let q = supabase.from('trips').delete().eq('id', tripId);
+  if (uid) {
+    q = q.eq('owner_id', uid);
+  }
+  const { error } = await q;
+  if (error) {
+    throw formatSupabaseDbError(error);
   }
 }
 
 export async function seedSampleTripsForUser(uid: string): Promise<void> {
-  if (!db) {
-    throw new Error('Firebase Firestore is not configured.');
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
   }
-  const path = 'trips';
-  try {
-    const batch = writeBatch(db);
-    for (const sample of CURATED_SAVED_TRIPS) {
-      const tripId = makeSafeTripId();
-      const payload = buildValidatedTripPayload(uid, sample);
-      batch.set(doc(db, 'trips', tripId), payload);
-    }
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  const rows = CURATED_SAVED_TRIPS.map((sample) => buildValidatedTripRow(uid, sample));
+  const { error } = await supabase.from('trips').insert(rows);
+  if (error) {
+    throw formatSupabaseDbError(error);
   }
 }
