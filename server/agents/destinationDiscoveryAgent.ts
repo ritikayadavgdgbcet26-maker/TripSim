@@ -476,7 +476,13 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
 
   // Ground every destination with real verified geocoding distance from origin
   const originGeoPromise = geocodePlaceReal(input.origin);
-  const rawDestinations = Array.isArray(res.data.destinations) ? res.data.destinations.slice(0, 6) : [];
+  const rawRecord = res.data as Record<string, unknown>;
+  const rawList =
+    (Array.isArray(rawRecord.destinations) && rawRecord.destinations) ||
+    (Array.isArray(rawRecord.recommendations) && rawRecord.recommendations) ||
+    (Array.isArray(rawRecord.results) && rawRecord.results) ||
+    [];
+  const rawDestinations = rawList.slice(0, 6);
 
   const toStr = (v: unknown, fallback: string) =>
     typeof v === 'string' && v.trim() ? v.trim() : fallback;
@@ -490,7 +496,7 @@ export async function runDestinationDiscoveryAgent(input: DestinationDiscoveryIn
   const enriched = await Promise.all(
     rawDestinations.map(async (rawItem, idx) => {
       const item = (rawItem ?? {}) as Record<string, unknown>;
-      const destName = toStr(item.name, `Destination ${idx + 1}`);
+      const destName = toStr(item.name ?? item.destination ?? item.title, `Destination ${idx + 1}`);
       const regionOrCountry = toStr(item.regionOrCountry, 'India');
       const [originGeo, destGeo] = await Promise.all([
         originGeoPromise,

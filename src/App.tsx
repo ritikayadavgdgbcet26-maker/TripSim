@@ -189,6 +189,7 @@ function TripSimApp() {
 
   const [savedTrips, setSavedTrips] = useState<TripPlan[]>([]);
   const [loadingTrips, setLoadingTrips] = useState(false);
+  const [tripsError, setTripsError] = useState<string | null>(null);
 
   const [isSavingTrip, setIsSavingTrip] = useState(false);
   const [savedTripIds, setSavedTripIds] = useState<Set<string>>(new Set());
@@ -207,11 +208,13 @@ function TripSimApp() {
 
   const refreshUserTrips = useCallback(async (uid: string) => {
     setLoadingTrips(true);
+    setTripsError(null);
     try {
       const list = await listUserTrips(uid);
       setSavedTrips(list);
-    } catch {
+    } catch (err) {
       setSavedTrips([]);
+      setTripsError(err instanceof Error ? err.message : 'Unable to load saved trips.');
     } finally {
       setLoadingTrips(false);
     }
@@ -646,21 +649,29 @@ function TripSimApp() {
 
   async function handleDeleteTrip(tripId: string) {
     if (!user) return;
-    await deleteUserTrip(tripId, user.id);
-    setSavedTrips((prev) => prev.filter((t) => t.id !== tripId));
-    setSavedTripIds((prev) => {
-      const next = new Set(prev);
-      next.delete(tripId);
-      return next;
-    });
+    setTripsError(null);
+    try {
+      await deleteUserTrip(tripId, user.id);
+      setSavedTrips((prev) => prev.filter((t) => t.id !== tripId));
+      setSavedTripIds((prev) => {
+        const next = new Set(prev);
+        next.delete(tripId);
+        return next;
+      });
+    } catch (err) {
+      setTripsError(err instanceof Error ? err.message : 'Unable to delete trip.');
+    }
   }
 
   async function handleSeedCuratedTrips() {
     if (!user) return;
     setSeeding(true);
+    setTripsError(null);
     try {
       await seedSampleTripsForUser(user.id);
       await refreshUserTrips(user.id);
+    } catch (err) {
+      setTripsError(err instanceof Error ? err.message : 'Unable to load sample trips.');
     } finally {
       setSeeding(false);
     }
@@ -824,6 +835,7 @@ function TripSimApp() {
           user={user}
           trips={savedTrips}
           loading={loadingTrips}
+          errorMessage={tripsError}
           onOpenTrip={(trip) => {
             simulationRunIdRef.current += 1;
             setSaveError(null);

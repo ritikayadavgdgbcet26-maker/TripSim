@@ -201,6 +201,8 @@ async function executeStructuredAgentCall({
   }
   let lastError;
   const schemaText = JSON.stringify(schema);
+  let useJsonMode = true;
+  let useReasoningEffort = DEFAULT_MODEL.includes("gpt-oss");
   for (let attempt = 0; attempt < 2; attempt++) {
     await acquireSlot();
     const controller = new AbortController();
@@ -212,9 +214,9 @@ async function executeStructuredAgentCall({
         {
           model: DEFAULT_MODEL,
           temperature: 0.35,
-          max_tokens: 16384,
-          ...DEFAULT_MODEL.includes("gpt-oss") ? { reasoning_effort: "low" } : {},
-          response_format: { type: "json_object" },
+          max_completion_tokens: 8192,
+          ...useReasoningEffort ? { reasoning_effort: "low" } : {},
+          ...useJsonMode ? { response_format: { type: "json_object" } } : {},
           messages: [
             {
               role: "system",
@@ -250,7 +252,13 @@ ${schemaText}`
       lastError = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : err;
       const msg = extractErrorText(lastError).toLowerCase();
       const status = err?.status;
-      const isTransient = status === 503 || status === 502 || msg.includes("503") || msg.includes("econnreset") || msg.includes("etimedout") || msg.includes("empty response") || msg.includes("malformed json") || msg.includes("json_validate_failed");
+      if (msg.includes("json_validate_failed")) {
+        useJsonMode = false;
+      }
+      if (msg.includes("reasoning_effort")) {
+        useReasoningEffort = false;
+      }
+      const isTransient = status === 503 || status === 502 || msg.includes("503") || msg.includes("econnreset") || msg.includes("etimedout") || msg.includes("empty response") || msg.includes("malformed json") || msg.includes("json_validate_failed") || msg.includes("reasoning_effort");
       if (attempt === 0 && isTransient) {
         await new Promise((r) => setTimeout(r, 700));
         continue;
@@ -4032,7 +4040,9 @@ async function runDestinationDiscoveryAgent(input) {
     bypassCache: Boolean(input.bypassCache)
   });
   const originGeoPromise = geocodePlaceReal(input.origin);
-  const rawDestinations = Array.isArray(res.data.destinations) ? res.data.destinations.slice(0, 6) : [];
+  const rawRecord = res.data;
+  const rawList = Array.isArray(rawRecord.destinations) && rawRecord.destinations || Array.isArray(rawRecord.recommendations) && rawRecord.recommendations || Array.isArray(rawRecord.results) && rawRecord.results || [];
+  const rawDestinations = rawList.slice(0, 6);
   const toStr = (v, fallback) => typeof v === "string" && v.trim() ? v.trim() : fallback;
   const toStrArr = (v, fallback = []) => {
     const arr = Array.isArray(v) ? v.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim()) : [];
@@ -4041,7 +4051,7 @@ async function runDestinationDiscoveryAgent(input) {
   const enriched = await Promise.all(
     rawDestinations.map(async (rawItem, idx) => {
       const item = rawItem ?? {};
-      const destName = toStr(item.name, `Destination ${idx + 1}`);
+      const destName = toStr(item.name ?? item.destination ?? item.title, `Destination ${idx + 1}`);
       const regionOrCountry = toStr(item.regionOrCountry, "India");
       const [originGeo, destGeo] = await Promise.all([
         originGeoPromise,

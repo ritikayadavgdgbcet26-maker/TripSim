@@ -8,6 +8,7 @@ interface MyTripsPageProps {
   user: AuthUser | null;
   trips: TripPlan[];
   loading: boolean;
+  errorMessage?: string | null;
   onOpenTrip: (trip: TripPlan) => void;
   onDeleteTrip: (tripId: string) => void;
   onSeedCuratedTrips: () => void;
@@ -20,6 +21,7 @@ export function MyTripsPage({
   user,
   trips,
   loading,
+  errorMessage,
   onOpenTrip,
   onDeleteTrip,
   onSeedCuratedTrips,
@@ -68,6 +70,15 @@ export function MyTripsPage({
           <span>New Simulation</span>
         </button>
       </div>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl bg-light-error-container text-light-on-error-container px-4 py-3 text-xs sm:text-sm font-medium"
+        >
+          {errorMessage}
+        </div>
+      )}
 
       {!user && (
         <div className="bg-light-surface-container-lowest border border-light-outline-variant/60 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

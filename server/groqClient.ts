@@ -293,6 +293,9 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
   let lastError: unknown;
   const schemaText = JSON.stringify(schema);
 
+  let useJsonMode = true;
+  let useReasoningEffort = DEFAULT_MODEL.includes('gpt-oss');
+
   for (let attempt = 0; attempt < 2; attempt++) {
     await acquireSlot();
     const controller = new AbortController();
@@ -305,9 +308,9 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
         {
           model: DEFAULT_MODEL,
           temperature: 0.35,
-          max_tokens: 16384,
-          ...(DEFAULT_MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' as const } : {}),
-          response_format: { type: 'json_object' },
+          max_completion_tokens: 8192,
+          ...(useReasoningEffort ? { reasoning_effort: 'low' as const } : {}),
+          ...(useJsonMode ? { response_format: { type: 'json_object' as const } } : {}),
           messages: [
             {
               role: 'system',
@@ -346,6 +349,12 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
           : err;
       const msg = extractErrorText(lastError).toLowerCase();
       const status = (err as { status?: unknown })?.status;
+      if (msg.includes('json_validate_failed')) {
+        useJsonMode = false;
+      }
+      if (msg.includes('reasoning_effort')) {
+        useReasoningEffort = false;
+      }
       // Retry once on transient network/503/empty/JSON generation hiccup, but never double-burn 429 quota
       const isTransient =
         status === 503 ||
@@ -355,7 +364,8 @@ export async function executeStructuredAgentCall<T extends Record<string, unknow
         msg.includes('etimedout') ||
         msg.includes('empty response') ||
         msg.includes('malformed json') ||
-        msg.includes('json_validate_failed');
+        msg.includes('json_validate_failed') ||
+        msg.includes('reasoning_effort');
       if (attempt === 0 && isTransient) {
         await new Promise((r) => setTimeout(r, 700));
         continue;

@@ -22,21 +22,6 @@ function mapSupabaseAuthError(err: unknown): string {
       : 'Authentication failed. Please try again.';
   const lower = rawMsg.toLowerCase();
 
-  if (lower.includes('invalid login credentials')) {
-    return 'Incorrect username or password. Please check your credentials and try again.';
-  }
-  if (lower.includes('user already registered') || lower.includes('already been registered')) {
-    return 'This username is already taken. Please sign in or pick a different username.';
-  }
-  if (lower.includes('email not confirmed')) {
-    return 'Your Supabase project requires email confirmation. Go to Supabase Dashboard → Authentication → Providers → Email → turn OFF "Confirm email" and Save, then sign in.';
-  }
-  if (lower.includes('signups not allowed') || lower.includes('signup is disabled')) {
-    return 'New account sign-ups are disabled in Supabase. Enable Email signups under Authentication → Providers → Email.';
-  }
-  if (lower.includes('password should be at least')) {
-    return 'Password is too short. Please use at least 6 characters.';
-  }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts. Please wait a minute and try again.';
   }
@@ -141,8 +126,8 @@ export function LoginPage({ onBackToExplore, onLoginSuccess }: LoginPageProps) {
             </h1>
             <p className="text-sm text-light-on-surface-variant">
               {mode === 'login'
-                ? 'Sign in with your username and password to manage your saved trips.'
-                : 'Create a username and password to store your simulated itineraries in Supabase.'}
+                ? 'Sign in with your username and password (no email required).'
+                : 'Create a username and password — no email needed — to store trips in Supabase.'}
             </p>
           </div>
 

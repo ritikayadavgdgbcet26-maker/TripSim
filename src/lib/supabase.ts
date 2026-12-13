@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { CURATED_SAVED_TRIPS } from '../data/presets';
 import { clampString, type TripPlan, type TripSimulationData } from '../types/trip';
 
@@ -23,123 +23,153 @@ export const isSupabaseConfigured = Boolean(
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
-        persistSession: true,
-        autoRefreshToken: true,
+        persistSession: false,
+        autoRefreshToken: false,
         detectSessionInUrl: false,
       },
     })
   : null;
 
-const USERNAME_DOMAIN = '@users.tripsim.app';
+const SESSION_TOKEN_STORAGE_KEY = 'tripsim_supabase_session_token';
+const authListeners = new Set<(user: AuthUser | null) => void>();
 
-function toInternalAuthEmail(usernameOrEmail: string): {
-  email: string;
-  cleanUsername: string;
-  isRawEmail: boolean;
-} {
-  const raw = usernameOrEmail.trim();
-  if (!raw) {
+function readStoredToken(): string | null {
+  try {
+    const val = window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY)?.trim();
+    return val || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing modes
+  }
+}
+
+function notifyAuthListeners(user: AuthUser | null): void {
+  for (const listener of authListeners) {
+    listener(user);
+  }
+}
+
+function cleanUsernameInput(username: string): string {
+  const normalized = username.trim().toLowerCase().replace(/\s+/g, '');
+  if (!normalized) {
     throw new Error('Please enter a username.');
   }
-
-  if (raw.includes('@')) {
-    const email = raw.toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error('Please enter a valid username or email address.');
-    }
-    return {
-      email,
-      cleanUsername: email.split('@')[0],
-      isRawEmail: true,
-    };
-  }
-
-  const normalized = raw.toLowerCase().replace(/\s+/g, '');
   if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(normalized)) {
     throw new Error(
       'Username must be 3–32 characters (letters, numbers, ".", "_", or "-") and start with a letter or number.'
     );
   }
+  return normalized;
+}
 
+function parseRpcUser(raw: unknown): AuthUser | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== 'string' || typeof obj.username !== 'string') return null;
   return {
-    email: `${normalized}${USERNAME_DOMAIN}`,
-    cleanUsername: normalized,
-    isRawEmail: false,
+    id: obj.id,
+    username: obj.username,
+    displayName:
+      typeof obj.displayName === 'string' && obj.displayName.trim()
+        ? obj.displayName.trim()
+        : obj.username,
+    email: null,
+    createdAtMs: typeof obj.createdAtMs === 'number' ? obj.createdAtMs : Date.now(),
   };
 }
 
-export function toAuthUser(user: User): AuthUser {
-  const rawEmail = user.email ?? null;
-  const isSynthetic = Boolean(rawEmail && rawEmail.endsWith(USERNAME_DOMAIN));
-  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-  const metaUsername =
-    typeof meta.username === 'string' && meta.username.trim() ? meta.username.trim() : null;
-  const metaDisplayName =
-    typeof meta.display_name === 'string' && meta.display_name.trim()
-      ? meta.display_name.trim()
-      : null;
+function formatSupabaseRpcError(
+  error: { code?: string; message?: string; details?: string } | null,
+  fallback = 'Supabase request failed.'
+): Error {
+  if (!error) return new Error(fallback);
+  const raw = (error.message || '').trim();
+  const lower = raw.toLowerCase();
 
-  const fallbackUsername =
-    metaUsername || (rawEmail ? rawEmail.split('@')[0] : user.id.slice(0, 8));
-
-  return {
-    id: user.id,
-    username: fallbackUsername,
-    displayName: metaDisplayName || fallbackUsername,
-    email: isSynthetic ? null : rawEmail,
-    createdAtMs: user.created_at ? Date.parse(user.created_at) || Date.now() : Date.now(),
-  };
-}
-
-function formatSupabaseDbError(error: { code?: string; message?: string; details?: string } | null): Error {
-  if (!error) return new Error('Supabase database operation failed.');
-  const msg = (error.message || '').toLowerCase();
   if (
+    error.code === 'PGRST202' ||
+    error.code === '42883' ||
     error.code === '42P01' ||
     error.code === 'PGRST205' ||
-    msg.includes('could not find the table') ||
-    msg.includes('relation "public.trips" does not exist')
+    lower.includes('could not find the function') ||
+    lower.includes('does not exist')
   ) {
     return new Error(
-      'Supabase "trips" table is not created yet. Run the SQL script (supabase/schema.sql) in your Supabase Dashboard → SQL Editor first.'
+      'Supabase database functions are not installed yet. Paste and run the updated SQL script (supabase/schema.sql) in your Supabase Dashboard → SQL Editor.'
     );
   }
-  if (error.code === '42501' || msg.includes('row-level security')) {
-    return new Error(
-      'Permission denied by Supabase Row Level Security. Sign in again and verify the RLS policies from supabase/schema.sql are applied.'
-    );
+
+  if (raw.startsWith('USERNAME_TAKEN:')) {
+    return new Error(raw.replace('USERNAME_TAKEN:', '').trim());
   }
-  return new Error(error.message || 'Supabase database operation failed.');
+  if (raw.startsWith('INVALID_CREDENTIALS:')) {
+    return new Error(raw.replace('INVALID_CREDENTIALS:', '').trim());
+  }
+  if (raw.startsWith('INVALID_USERNAME:')) {
+    return new Error(raw.replace('INVALID_USERNAME:', '').trim());
+  }
+  if (raw.startsWith('WEAK_PASSWORD:')) {
+    return new Error(raw.replace('WEAK_PASSWORD:', '').trim());
+  }
+  if (raw.startsWith('UNAUTHORIZED:')) {
+    writeStoredToken(null);
+    notifyAuthListeners(null);
+    return new Error(raw.replace('UNAUTHORIZED:', '').trim());
+  }
+
+  return new Error(raw || fallback);
 }
 
 export function subscribeToAuthChanges(callback: (user: AuthUser | null) => void): () => void {
+  authListeners.add(callback);
+
   if (!supabase) {
     callback(null);
-    return () => {};
+    return () => {
+      authListeners.delete(callback);
+    };
   }
 
   let active = true;
-
-  void supabase.auth.getSession().then(({ data }) => {
-    if (!active) return;
-    callback(data.session?.user ? toAuthUser(data.session.user) : null);
-  });
-
-  const {
-    data: { subscription },
-  } = supabase.auth.onAuthStateChange((_event, session) => {
-    if (!active) return;
-    callback(session?.user ? toAuthUser(session.user) : null);
-  });
+  const token = readStoredToken();
+  if (!token) {
+    callback(null);
+  } else {
+    void supabase
+      .rpc('tripsim_me', { p_token: token })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          callback(null);
+          return;
+        }
+        const restored = parseRpcUser(data);
+        if (!restored) {
+          writeStoredToken(null);
+        }
+        callback(restored);
+      });
+  }
 
   return () => {
     active = false;
-    subscription.unsubscribe();
+    authListeners.delete(callback);
   };
 }
 
 export async function registerWithUsernamePassword(
-  usernameOrEmail: string,
+  username: string,
   password: string,
   displayName?: string
 ): Promise<AuthUser> {
@@ -152,45 +182,35 @@ export async function registerWithUsernamePassword(
     throw new Error('Password must be at least 6 characters.');
   }
 
-  const { email, cleanUsername, isRawEmail } = toInternalAuthEmail(usernameOrEmail);
+  const cleanUsername = cleanUsernameInput(username);
   const finalDisplayName = displayName?.trim() || cleanUsername;
 
-  const { data, error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: {
-      data: {
-        username: cleanUsername,
-        display_name: finalDisplayName,
-      },
-    },
+  const { data, error } = await supabase.rpc('tripsim_register', {
+    p_username: cleanUsername,
+    p_password: password,
+    p_display_name: finalDisplayName,
   });
 
   if (error) {
-    throw error;
+    throw formatSupabaseRpcError(error, 'Could not create account.');
   }
 
-  if (!data.user) {
-    throw new Error('Could not create user account in Supabase. Please try again.');
+  const payload = (data ?? {}) as { user?: unknown; sessionToken?: unknown };
+  const user = parseRpcUser(payload.user);
+  const sessionToken =
+    typeof payload.sessionToken === 'string' && payload.sessionToken ? payload.sessionToken : null;
+
+  if (!user || !sessionToken) {
+    throw new Error('Could not create user session in Supabase. Please try again.');
   }
 
-  if (!data.session) {
-    throw new Error(
-      isRawEmail
-        ? 'Account created! Please confirm your email address (or disable "Confirm email" under Supabase Dashboard → Authentication → Providers → Email) and then sign in.'
-        : 'Account created, but Supabase Email Confirmation is turned ON. Open Supabase Dashboard → Authentication → Providers → Email → turn OFF "Confirm email" and Save, then sign in with your username.'
-    );
-  }
-
-  return {
-    ...toAuthUser(data.user),
-    username: cleanUsername,
-    displayName: finalDisplayName,
-  };
+  writeStoredToken(sessionToken);
+  notifyAuthListeners(user);
+  return user;
 }
 
 export async function loginWithUsernamePassword(
-  usernameOrEmail: string,
+  username: string,
   password: string
 ): Promise<AuthUser> {
   if (!supabase) {
@@ -202,25 +222,40 @@ export async function loginWithUsernamePassword(
     throw new Error('Please enter your password.');
   }
 
-  const { email } = toInternalAuthEmail(usernameOrEmail);
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
+  const cleanUsername = cleanUsernameInput(username);
+  const { data, error } = await supabase.rpc('tripsim_login', {
+    p_username: cleanUsername,
+    p_password: password,
   });
 
   if (error) {
-    throw error;
-  }
-  if (!data.user) {
-    throw new Error('Unable to sign in. Please verify your username and password.');
+    throw formatSupabaseRpcError(error, 'Sign in failed.');
   }
 
-  return toAuthUser(data.user);
+  const payload = (data ?? {}) as { user?: unknown; sessionToken?: unknown };
+  const user = parseRpcUser(payload.user);
+  const sessionToken =
+    typeof payload.sessionToken === 'string' && payload.sessionToken ? payload.sessionToken : null;
+
+  if (!user || !sessionToken) {
+    throw new Error('Incorrect username or password.');
+  }
+
+  writeStoredToken(sessionToken);
+  notifyAuthListeners(user);
+  return user;
 }
 
 export async function signOutUser(): Promise<void> {
-  if (!supabase) return;
-  await supabase.auth.signOut();
+  const token = readStoredToken();
+  writeStoredToken(null);
+  notifyAuthListeners(null);
+  if (!supabase || !token) return;
+  try {
+    await supabase.rpc('tripsim_logout', { p_token: token });
+  } catch {
+    // Ignore logout RPC failure after clearing local token
+  }
 }
 
 function sanitizeSimulationData(sim: TripSimulationData): TripSimulationData {
@@ -458,24 +493,23 @@ function sanitizeSimulationData(sim: TripSimulationData): TripSimulationData {
   };
 }
 
-function buildValidatedTripRow(uid: string, plan: TripPlan) {
+function buildValidatedTripPayload(plan: TripPlan) {
   const safeDays = Math.min(30, Math.max(1, Math.round(plan.days || 1)));
   const safeTravelers = Math.min(20, Math.max(1, Math.round(plan.travelers || 1)));
   const safeTotal = Math.min(100000000, Math.max(0, Math.round(plan.estimatedTotalInr || 0)));
 
   return {
-    owner_id: uid,
     title: clampString(plan.title, 160, `${plan.origin} → ${plan.destination}`),
     origin: clampString(plan.origin, 100, 'Origin'),
     destination: clampString(plan.destination, 100, 'Destination'),
     month: clampString(plan.month, 30, 'May'),
-    start_date: plan.startDate ? clampString(plan.startDate, 20) : null,
-    end_date: plan.endDate ? clampString(plan.endDate, 20) : null,
+    startDate: plan.startDate ? clampString(plan.startDate, 20) : null,
+    endDate: plan.endDate ? clampString(plan.endDate, 20) : null,
     days: safeDays,
     travelers: safeTravelers,
-    traveler_type: plan.travelerType || null,
-    budget_tier: plan.budgetTier,
-    total_budget_inr:
+    travelerType: plan.travelerType || null,
+    budgetTier: plan.budgetTier,
+    totalBudgetInr:
       typeof plan.totalBudgetInr === 'number' && plan.totalBudgetInr > 0
         ? Math.min(100000000, Math.round(plan.totalBudgetInr))
         : null,
@@ -484,111 +518,119 @@ function buildValidatedTripRow(uid: string, plan: TripPlan) {
       .filter((i) => typeof i === 'string' && i.trim().length > 0)
       .map((i) => clampString(i, 40))
       .slice(0, 10),
-    estimated_total_inr: safeTotal,
-    estimated_total_label: clampString(plan.estimatedTotalLabel, 100, 'Estimated budget'),
-    summary_text: clampString(plan.summaryText, 300, `${safeDays} days in ${plan.destination}`),
-    image_key: plan.imageKey || 'default',
-    simulation_data: sanitizeSimulationData(plan.simulationData),
+    estimatedTotalInr: safeTotal,
+    estimatedTotalLabel: clampString(plan.estimatedTotalLabel, 100, 'Estimated budget'),
+    summaryText: clampString(plan.summaryText, 300, `${safeDays} days in ${plan.destination}`),
+    imageKey: plan.imageKey || 'default',
+    simulationData: sanitizeSimulationData(plan.simulationData),
   };
 }
 
-function mapSupabaseRowToTripPlan(row: Record<string, unknown>): TripPlan {
-  const createdMs =
-    typeof row.created_at === 'string' ? Date.parse(row.created_at) || Date.now() : Date.now();
-  const updatedMs =
-    typeof row.updated_at === 'string' ? Date.parse(row.updated_at) || createdMs : createdMs;
-
+function mapRpcRowToTripPlan(row: Record<string, unknown>): TripPlan {
   return {
     id: String(row.id ?? ''),
     title: String(row.title ?? ''),
     origin: String(row.origin ?? ''),
     destination: String(row.destination ?? ''),
     month: String(row.month ?? 'May'),
-    ...(typeof row.start_date === 'string' && row.start_date ? { startDate: row.start_date } : {}),
-    ...(typeof row.end_date === 'string' && row.end_date ? { endDate: row.end_date } : {}),
+    ...(typeof row.startDate === 'string' && row.startDate ? { startDate: row.startDate } : {}),
+    ...(typeof row.endDate === 'string' && row.endDate ? { endDate: row.endDate } : {}),
     days: Number(row.days ?? 1),
     travelers: Number(row.travelers ?? 1),
-    ...(typeof row.traveler_type === 'string' && row.traveler_type
-      ? { travelerType: row.traveler_type as TripPlan['travelerType'] }
+    ...(typeof row.travelerType === 'string' && row.travelerType
+      ? { travelerType: row.travelerType as TripPlan['travelerType'] }
       : {}),
-    budgetTier: (row.budget_tier as TripPlan['budgetTier']) ?? 'Mid-range',
-    ...(typeof row.total_budget_inr === 'number' ? { totalBudgetInr: row.total_budget_inr } : {}),
+    budgetTier: (row.budgetTier as TripPlan['budgetTier']) ?? 'Mid-range',
+    ...(typeof row.totalBudgetInr === 'number' ? { totalBudgetInr: row.totalBudgetInr } : {}),
     diet: (row.diet as TripPlan['diet']) ?? 'Veg',
     interests: Array.isArray(row.interests) ? (row.interests as string[]) : [],
-    estimatedTotalInr: Number(row.estimated_total_inr ?? 0),
-    estimatedTotalLabel: String(row.estimated_total_label ?? ''),
-    summaryText: String(row.summary_text ?? ''),
-    imageKey: (row.image_key as TripPlan['imageKey']) ?? 'default',
-    simulationData: ((row.simulation_data as TripSimulationData) ?? {
+    estimatedTotalInr: Number(row.estimatedTotalInr ?? 0),
+    estimatedTotalLabel: String(row.estimatedTotalLabel ?? ''),
+    summaryText: String(row.summaryText ?? ''),
+    imageKey: (row.imageKey as TripPlan['imageKey']) ?? 'default',
+    simulationData: (row.simulationData as TripSimulationData) ?? {
       transport: null,
       stay: null,
       food: null,
       places: null,
       itinerary: null,
       budget: null,
-    }),
+    },
     isCurated: false,
-    createdAtMs: createdMs,
-    updatedAtMs: updatedMs,
+    createdAtMs: typeof row.createdAtMs === 'number' ? row.createdAtMs : Date.now(),
+    updatedAtMs: typeof row.updatedAtMs === 'number' ? row.updatedAtMs : Date.now(),
   };
 }
 
-export async function listUserTrips(uid: string): Promise<TripPlan[]> {
+export async function listUserTrips(_uid: string): Promise<TripPlan[]> {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from('trips')
-    .select('*')
-    .eq('owner_id', uid)
-    .order('created_at', { ascending: false })
-    .limit(50);
+  const token = readStoredToken();
+  if (!token) return [];
 
+  const { data, error } = await supabase.rpc('tripsim_list_trips', { p_token: token });
   if (error) {
-    throw formatSupabaseDbError(error);
+    throw formatSupabaseRpcError(error, 'Failed to load saved trips.');
   }
-  return (data ?? []).map((row) => mapSupabaseRowToTripPlan(row as Record<string, unknown>));
+  const rows = Array.isArray(data) ? data : [];
+  return rows.map((row) => mapRpcRowToTripPlan(row as Record<string, unknown>));
 }
 
-export async function saveTripToSupabase(uid: string, plan: TripPlan): Promise<string> {
+export async function saveTripToSupabase(_uid: string, plan: TripPlan): Promise<string> {
   if (!supabase) {
     throw new Error(
       'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Settings > Secrets / Vercel Environment Variables.'
     );
   }
-
-  const row = buildValidatedTripRow(uid, plan);
-  const { data, error } = await supabase
-    .from('trips')
-    .insert(row)
-    .select('id')
-    .single();
-
-  if (error || !data?.id) {
-    throw formatSupabaseDbError(error);
+  const token = readStoredToken();
+  if (!token) {
+    throw new Error('Please sign in to save trips.');
   }
-  return String(data.id);
+
+  const { data, error } = await supabase.rpc('tripsim_save_trip', {
+    p_token: token,
+    p_trip: buildValidatedTripPayload(plan),
+  });
+
+  if (error || !data) {
+    throw formatSupabaseRpcError(error, 'Unable to save trip to Supabase.');
+  }
+  return String(data);
 }
 
-export async function deleteUserTrip(tripId: string, uid?: string): Promise<void> {
+export async function deleteUserTrip(tripId: string, _uid?: string): Promise<void> {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
   }
-  let q = supabase.from('trips').delete().eq('id', tripId);
-  if (uid) {
-    q = q.eq('owner_id', uid);
+  const token = readStoredToken();
+  if (!token) {
+    throw new Error('Please sign in again.');
   }
-  const { error } = await q;
+
+  const { error } = await supabase.rpc('tripsim_delete_trip', {
+    p_token: token,
+    p_trip_id: tripId,
+  });
+
   if (error) {
-    throw formatSupabaseDbError(error);
+    throw formatSupabaseRpcError(error, 'Unable to delete trip.');
   }
 }
 
-export async function seedSampleTripsForUser(uid: string): Promise<void> {
+export async function seedSampleTripsForUser(_uid: string): Promise<void> {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
   }
-  const rows = CURATED_SAVED_TRIPS.map((sample) => buildValidatedTripRow(uid, sample));
-  const { error } = await supabase.from('trips').insert(rows);
+  const token = readStoredToken();
+  if (!token) {
+    throw new Error('Please sign in again.');
+  }
+
+  const { error } = await supabase.rpc('tripsim_seed_trips', {
+    p_token: token,
+    p_trips: CURATED_SAVED_TRIPS.map((sample) => buildValidatedTripPayload(sample)),
+  });
+
   if (error) {
-    throw formatSupabaseDbError(error);
+    throw formatSupabaseRpcError(error, 'Unable to load sample trips.');
   }
 }
